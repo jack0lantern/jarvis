@@ -1,0 +1,339 @@
+/**
+ * Jarvis Web Client
+ * Connects to Pipecat server via Daily WebRTC for real-time voice conversation.
+ */
+
+const STATE = {
+    IDLE: "idle",
+    LISTENING: "listening",
+    PROCESSING: "processing",
+    SPEAKING: "speaking",
+    ERROR: "error",
+    DISCONNECTED: "disconnected",
+};
+
+let callObject = null;
+let appToken = "";
+let sessionToken = localStorage.getItem("jarvis_session") || "";
+let currentState = STATE.DISCONNECTED;
+let isAutoMode = false;
+let micEnabled = false;
+
+// DOM references
+const authOverlay = document.getElementById("auth-overlay");
+const authTokenInput = document.getElementById("auth-token");
+const authBtn = document.getElementById("auth-btn");
+const authError = document.getElementById("auth-error");
+const connectionStatus = document.getElementById("connection-status");
+const messagesDiv = document.getElementById("messages");
+const liveSTT = document.getElementById("live-stt");
+const talkBtn = document.getElementById("talk-btn");
+const talkLabel = document.getElementById("talk-label");
+const autoToggle = document.getElementById("auto-toggle");
+const statusBar = document.getElementById("status-bar");
+const textInput = document.getElementById("text-input");
+const sendBtn = document.getElementById("send-btn");
+const transcript = document.getElementById("transcript");
+
+// ---- Auth ----
+
+authBtn.addEventListener("click", handleAuth);
+authTokenInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") handleAuth();
+});
+
+async function handleAuth() {
+    appToken = authTokenInput.value.trim();
+    if (!appToken) return;
+
+    authBtn.disabled = true;
+    authBtn.textContent = "Connecting...";
+    authError.hidden = true;
+
+    try {
+        await connectToJarvis();
+        authOverlay.hidden = true;
+    } catch (err) {
+        authError.textContent = err.message || "Connection failed";
+        authError.hidden = false;
+        authBtn.disabled = false;
+        authBtn.textContent = "Connect";
+    }
+}
+
+// ---- Connection ----
+
+async function connectToJarvis() {
+    updateConnectionStatus("connecting");
+
+    const params = new URLSearchParams({ token: appToken });
+    if (sessionToken) params.set("session", sessionToken);
+
+    const resp = await fetch(`/connect?${params}`, { method: "POST" });
+    if (!resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        throw new Error(data.error || `HTTP ${resp.status}`);
+    }
+
+    const { room_url, token, session_token } = await resp.json();
+    sessionToken = session_token;
+    localStorage.setItem("jarvis_session", sessionToken);
+
+    // Create Daily call object
+    callObject = DailyIframe.createCallObject({
+        audioSource: true,
+        videoSource: false,
+    });
+
+    // Wire up event handlers
+    callObject.on("joined-meeting", onJoined);
+    callObject.on("left-meeting", onLeft);
+    callObject.on("error", onError);
+    callObject.on("track-started", onTrackStarted);
+    callObject.on("app-message", onAppMessage);
+
+    await callObject.join({ url: room_url, token: token });
+}
+
+function onJoined() {
+    updateConnectionStatus("connected");
+    setState(STATE.IDLE);
+    talkBtn.disabled = false;
+    statusBar.textContent = "Ready — hold the button to talk";
+
+    // Start with mic off (push-to-talk mode)
+    callObject.setLocalAudio(false);
+}
+
+function onLeft() {
+    updateConnectionStatus("disconnected");
+    setState(STATE.DISCONNECTED);
+    talkBtn.disabled = true;
+    statusBar.textContent = "Disconnected";
+}
+
+function onError(event) {
+    console.error("Daily error:", event);
+    addMessage("error", `Connection error: ${event.errorMsg || "unknown"}`);
+    updateConnectionStatus("error");
+}
+
+function onTrackStarted(event) {
+    if (event.participant?.local) return;
+    if (event.track?.kind !== "audio") return;
+
+    // Create audio element for bot output
+    let audio = document.getElementById("bot-audio");
+    if (!audio) {
+        audio = document.createElement("audio");
+        audio.id = "bot-audio";
+        audio.autoplay = true;
+        document.body.appendChild(audio);
+    }
+    audio.srcObject = new MediaStream([event.track]);
+
+    setState(STATE.SPEAKING);
+    statusBar.textContent = "Jarvis is speaking";
+}
+
+function onAppMessage(event) {
+    // Handle messages from the Pipecat server (transcripts, status updates)
+    if (event.fromId === "local") return;
+
+    const data = event.data;
+    if (!data) return;
+
+    if (data.type === "transcription") {
+        // Live STT partial
+        liveSTT.textContent = data.text;
+        liveSTT.hidden = false;
+    } else if (data.type === "transcription_final") {
+        liveSTT.hidden = true;
+        addMessage("user", data.text);
+        setState(STATE.PROCESSING);
+        statusBar.textContent = "Processing...";
+    } else if (data.type === "bot_text") {
+        addMessage("assistant", data.text);
+    } else if (data.type === "bot_speaking_start") {
+        setState(STATE.SPEAKING);
+        statusBar.textContent = "Jarvis is speaking";
+    } else if (data.type === "bot_speaking_end") {
+        setState(STATE.IDLE);
+        statusBar.textContent = "Ready";
+    }
+}
+
+// ---- Push-to-Talk ----
+
+talkBtn.addEventListener("mousedown", startTalking);
+talkBtn.addEventListener("mouseup", stopTalking);
+talkBtn.addEventListener("mouseleave", stopTalking);
+talkBtn.addEventListener("touchstart", (e) => { e.preventDefault(); startTalking(); });
+talkBtn.addEventListener("touchend", (e) => { e.preventDefault(); stopTalking(); });
+
+function startTalking() {
+    if (!callObject || talkBtn.disabled) return;
+    if (isAutoMode) return; // In auto mode, mic is always on
+
+    callObject.setLocalAudio(true);
+    micEnabled = true;
+    setState(STATE.LISTENING);
+    talkLabel.textContent = "Listening...";
+    statusBar.textContent = "Listening...";
+}
+
+function stopTalking() {
+    if (!callObject || isAutoMode) return;
+
+    callObject.setLocalAudio(false);
+    micEnabled = false;
+
+    if (currentState === STATE.LISTENING) {
+        setState(STATE.PROCESSING);
+        talkLabel.textContent = "Hold to Talk";
+        statusBar.textContent = "Processing...";
+
+        // Reset to idle after a short delay if no response
+        setTimeout(() => {
+            if (currentState === STATE.PROCESSING) {
+                setState(STATE.IDLE);
+                statusBar.textContent = "Ready";
+            }
+        }, 15000);
+    }
+}
+
+// ---- Auto Mode Toggle ----
+
+autoToggle.addEventListener("change", () => {
+    isAutoMode = autoToggle.checked;
+    if (!callObject) return;
+
+    if (isAutoMode) {
+        callObject.setLocalAudio(true);
+        micEnabled = true;
+        talkBtn.disabled = true;
+        talkLabel.textContent = "Auto Listening";
+        statusBar.textContent = "Auto mode — speak anytime";
+    } else {
+        callObject.setLocalAudio(false);
+        micEnabled = false;
+        talkBtn.disabled = false;
+        talkLabel.textContent = "Hold to Talk";
+        statusBar.textContent = "Ready";
+        setState(STATE.IDLE);
+    }
+});
+
+// ---- Text Input ----
+
+sendBtn.addEventListener("click", sendTextMessage);
+textInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendTextMessage();
+    }
+});
+
+function sendTextMessage() {
+    const text = textInput.value.trim();
+    if (!text || !callObject) return;
+
+    addMessage("user", text);
+    textInput.value = "";
+
+    // Send as app message to the pipecat server
+    callObject.sendAppMessage({ type: "text_input", text: text }, "*");
+    setState(STATE.PROCESSING);
+    statusBar.textContent = "Processing...";
+}
+
+// ---- UI Helpers ----
+
+function setState(state) {
+    currentState = state;
+
+    talkBtn.classList.remove("listening", "processing", "speaking");
+    if (state === STATE.LISTENING) talkBtn.classList.add("listening");
+    if (state === STATE.PROCESSING) talkBtn.classList.add("processing");
+    if (state === STATE.SPEAKING) talkBtn.classList.add("speaking");
+}
+
+function updateConnectionStatus(status) {
+    connectionStatus.className = "status-badge " + status;
+    connectionStatus.textContent =
+        status === "connected" ? "Connected" :
+        status === "connecting" ? "Connecting..." :
+        status === "error" ? "Error" :
+        "Disconnected";
+}
+
+function addMessage(role, text) {
+    const div = document.createElement("div");
+    div.className = `message ${role}`;
+
+    const content = document.createElement("div");
+    content.textContent = text;
+    div.appendChild(content);
+
+    const ts = document.createElement("div");
+    ts.className = "timestamp";
+    ts.textContent = new Date().toLocaleTimeString();
+    div.appendChild(ts);
+
+    messagesDiv.appendChild(div);
+    transcript.scrollTop = transcript.scrollHeight;
+
+    // Persist to session storage
+    saveTranscript();
+}
+
+function saveTranscript() {
+    const messages = Array.from(messagesDiv.children).map((el) => ({
+        role: el.classList.contains("user") ? "user" :
+              el.classList.contains("assistant") ? "assistant" : "error",
+        text: el.firstChild.textContent,
+        time: el.lastChild.textContent,
+    }));
+    sessionStorage.setItem("jarvis_transcript", JSON.stringify(messages));
+}
+
+function loadTranscript() {
+    try {
+        const saved = sessionStorage.getItem("jarvis_transcript");
+        if (!saved) return;
+        const messages = JSON.parse(saved);
+        for (const msg of messages) {
+            const div = document.createElement("div");
+            div.className = `message ${msg.role}`;
+            const content = document.createElement("div");
+            content.textContent = msg.text;
+            div.appendChild(content);
+            const ts = document.createElement("div");
+            ts.className = "timestamp";
+            ts.textContent = msg.time;
+            div.appendChild(ts);
+            messagesDiv.appendChild(div);
+        }
+        transcript.scrollTop = transcript.scrollHeight;
+    } catch (e) {
+        // Ignore corrupt session storage
+    }
+}
+
+// ---- Init ----
+
+loadTranscript();
+
+// If we have a saved token (from URL hash or prior session), auto-connect
+const hashToken = window.location.hash.slice(1);
+if (hashToken) {
+    appToken = hashToken;
+    window.location.hash = "";
+    authOverlay.hidden = true;
+    connectToJarvis().catch((err) => {
+        authOverlay.hidden = false;
+        authError.textContent = err.message;
+        authError.hidden = false;
+    });
+}
