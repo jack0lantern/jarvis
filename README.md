@@ -1,43 +1,70 @@
-# Jarvis — Real-Time Voice Assistant MVP
+# Jarvis
 
-> A voice-first AI assistant powered by Claude for Frontier Audio's frontline worker platform. Persistent memory, GitHub integration, live API data, zero hallucinations.
+Real-time voice assistant for frontline workers: Pipecat pipelines, Claude, OpenAI STT/TTS, Daily for transport, PostgreSQL for memory, with GitHub and API integrations behind an HTTP server.
 
-## Project Structure
+## Requirements
 
-### Original Input
-- **[`prd-original.md`](prd-original.md)** — Verbatim PRD as provided (never modified)
-- **[`prd.md`](prd.md)** — Research-refined PRD with company research, personas, user journeys, and competitive analysis. This is the requirements document used for all planning.
+- Python 3.12+
+- Docker (optional, for local PostgreSQL)
 
-### Planning Artifacts (`planning/`)
-- **[`planning/draft-implementation-plan.md`](planning/draft-implementation-plan.md)** — First-pass implementation plan before architectural decisions
-- **[`planning/decisions.md`](planning/decisions.md)** — Architectural decision log (language, framework, LLM, hosting, etc.)
-- **[`planning/prd-research-notes.md`](planning/prd-research-notes.md)** — Company and competitive landscape research
+## Installation
 
-### Pipeline Chain (ordered)
-| # | File | Stage |
-|---|------|-------|
-| 1 | [`01-implementation-plan-post-decisions.md`](01-implementation-plan-post-decisions.md) | Implementation plan with user's architectural decisions merged |
-| 2 | [`02-architect.md`](02-architect.md) | Architect review — corrected Pipecat architecture to Python server, simplified memory to FTS |
-| 3 | [`03-audit.md`](03-audit.md) | Security & compliance audit — auth gate, rate limiting, input validation, audit logging |
-| 4 | [`04-eng.md`](04-eng.md) | Engineering architecture — orchestrator + agent + QA pattern, parallel execution, build phases |
-| 5 | [`05-sre.md`](05-sre.md) | SRE review — circuit breakers, graceful shutdown, Railway MCP deployment plan, SLOs |
-| 6 | [`06-ux.md`](06-ux.md) | UX review — first-run experience, push-to-talk, live STT display, error messages, voice persona |
-| 7 | [`07-final-check.md`](07-final-check.md) | **Final consolidated plan** — definitive architecture, project structure, build phases, system prompt |
+```bash
+make setup
+```
 
-## How to Use This Folder
+This creates `.venv`, installs the package in editable mode with dev dependencies, and copies `.env.example` to `.env` if `.env` is missing.
 
-**`07-final-check.md`** is the definitive implementation specification. Start there.
+## Configuration
 
-It contains:
-- Final stack decisions (Python + Pipecat + Claude + OpenAI STT/TTS + PostgreSQL + Railway)
-- Complete project structure with every file described
-- Database schema (copy-paste ready SQL)
-- Claude system prompt (complete)
-- 6 build phases with specific tasks and exit criteria
-- SLOs, risk register, and error handling specifications
+Copy `.env.example` to `.env` and set:
 
-The earlier files (01-06) document the decision trail and can be referenced for context on why specific choices were made.
+| Variable | Purpose |
+|----------|---------|
+| `ANTHROPIC_API_KEY` | Claude (LLM) |
+| `OPENAI_API_KEY` | STT / TTS |
+| `DAILY_API_KEY` | Daily transport |
+| `GITHUB_TOKEN` | GitHub agent (optional if omitted) |
+| `APP_SECRET` | Auth / session signing |
+| `DATABASE_URL` | PostgreSQL connection string |
 
-## Git Repository
+Optional: `PORT` (default `8080`), `LOG_LEVEL`, `TTS_VOICE`, `API_BASE_URL` / `API_AUTH_TOKEN` for external API features.
 
-This folder is a git repository (initialized at plan completion). The `.gitignore` is configured for the Python + PostgreSQL + Railway stack chosen in the planning process.
+## Usage
+
+| Command | Description |
+|---------|-------------|
+| `make run` | Start the server (`python -m server.main`) |
+| `make run-dev` | Same with `LOG_LEVEL=debug` |
+| `make migrate` | Run database migrations |
+| `make db-up` | Start Postgres 16 in Docker (local dev) |
+| `make db-down` | Stop and remove the `jarvis-pg` container |
+| `make lint` | Ruff check |
+| `make test` | Pytest |
+| `make audit` | pip-audit |
+
+After `make db-up`, set `DATABASE_URL` to `postgresql://postgres:localdev@localhost:5432/jarvis`, then `make migrate` before `make run`.
+
+## Project structure
+
+```
+server/
+  main.py           # HTTP app, static client, /connect, /health
+  pipeline.py       # Pipecat session pipeline
+  config.py         # Environment-backed settings
+  auth.py           # Request authentication
+  health.py         # Health checks
+  orchestrator/     # Agent orchestration, circuit breaker
+  agents/           # Time, GitHub, memory, API data agents + QA
+  processors/       # LLM, interrupt, acknowledgment processors
+  db/               # Connection pool, migrations
+prompts/
+  system.md         # System prompt
+```
+
+## Documentation and planning
+
+- **[`07-final-check.md`](07-final-check.md)** — Consolidated implementation spec (stack, schema, build phases, system prompt). Start here for build details.
+- **[`prd.md`](prd.md)** — Requirements; **[`prd-original.md`](prd-original.md)** — Original PRD (unchanged).
+- **`planning/`** — Decision log, draft plan, research notes.
+- **Pipeline chain** (decision trail): `01-implementation-plan-post-decisions.md` → `02-architect.md` → `03-audit.md` → `04-eng.md` → `05-sre.md` → `06-ux.md` → `07-final-check.md`.
