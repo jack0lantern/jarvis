@@ -2,7 +2,7 @@
 
 setup:
 	@echo "Setting up Jarvis development environment..."
-	python -m venv .venv
+	python3.13 -m venv .venv
 	. .venv/bin/activate && pip install -e ".[dev]"
 	cp -n .env.example .env 2>/dev/null || true
 	@echo ""

@@ -79,7 +79,13 @@ async def handle_connect(request: aiohttp.web.Request) -> aiohttp.web.Response:
     session_token = request.query.get("session", str(uuid.uuid4()))
 
     try:
-        from pipecat.transports.services.helpers.daily_rest import DailyRESTHelper
+        import time
+
+        from pipecat.transports.daily.utils import (
+            DailyRESTHelper,
+            DailyRoomParams,
+            DailyRoomProperties,
+        )
 
         daily_helper = DailyRESTHelper(
             daily_api_key=config.daily_api_key,
@@ -87,7 +93,13 @@ async def handle_connect(request: aiohttp.web.Request) -> aiohttp.web.Response:
             aiohttp_session=request.app["http_session"],
         )
 
-        room = await daily_helper.create_room(exp_time_s=MAX_SESSION_MINUTES * 60)
+        room = await daily_helper.create_room(
+            DailyRoomParams(
+                properties=DailyRoomProperties(
+                    exp=time.time() + MAX_SESSION_MINUTES * 60
+                )
+            )
+        )
         token = await daily_helper.get_token(room.url, expiry_time=MAX_SESSION_MINUTES * 60)
 
         # Spawn pipeline in background

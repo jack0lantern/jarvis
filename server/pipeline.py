@@ -1,10 +1,9 @@
 """Pipecat pipeline construction for Jarvis voice assistant."""
 
 import logging
-import uuid
 
 from pipecat.audio.vad.silero import SileroVADAnalyzer, VADParams
-from pipecat.frames.frames import LLMMessagesFrame
+from pipecat.frames.frames import LLMMessagesUpdateFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
@@ -15,6 +14,7 @@ from pipecat.transports.daily.transport import DailyParams, DailyTransport
 
 from server.config import Config
 from server.orchestrator.orchestrator import Orchestrator
+from server.processors.bot_notifier import BotNotifier
 from server.processors.llm import SYSTEM_PROMPT, TOOL_SCHEMAS, create_llm_service
 
 logger = logging.getLogger("jarvis.pipeline")
@@ -71,15 +71,28 @@ async def create_and_run_pipeline(
         model="gpt-4o-mini-tts",
     )
 
+    # Convert FunctionSchema objects to Anthropic-style tool dicts
+    anthropic_tools = []
+    for tool in TOOL_SCHEMAS.standard_tools:
+        d = tool.to_default_dict()
+        anthropic_tools.append({
+            "name": d["name"],
+            "description": d["description"],
+            "input_schema": d.get("parameters", {"type": "object", "properties": {}}),
+        })
+
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-    context = OpenAILLMContext(messages, TOOL_SCHEMAS.standard_tools)
+    context = OpenAILLMContext(messages, anthropic_tools)
     context_aggregator = llm.create_context_aggregator(context)
+
+    bot_notifier = BotNotifier()
 
     pipeline = Pipeline([
         transport.input(),
         stt,
         context_aggregator.user(),
         llm,
+        bot_notifier,
         tts,
         transport.output(),
         context_aggregator.assistant(),
@@ -96,7 +109,7 @@ async def create_and_run_pipeline(
 
     @transport.event_handler("on_first_participant_joined")
     async def on_first_participant(transport, participant):
-        await transport.capture_participant_transcription(participant["id"])
+        await transport.capture_participant_audio(participant["id"])
         logger.info("Participant joined: %s", participant.get("id", "unknown"))
 
         # First-run greeting
@@ -104,9 +117,22 @@ async def create_and_run_pipeline(
         if len(messages) <= 1:  # Only system prompt
             context.add_message({
                 "role": "user",
-                "content": "[SYSTEM: A new user just connected. Introduce yourself briefly — tell them your name is Jarvis and what you can help with. Keep it under 15 seconds.]",
+                "content": (
+                    "[SYSTEM: A new user just connected. Introduce yourself briefly — "
+                    "tell them your name is Jarvis and what you can help with. "
+                    "Keep it under 15 seconds.]"
+                ),
             })
-            await task.queue_frames([LLMMessagesFrame(context.get_messages())])
+            await task.queue_frames([LLMMessagesUpdateFrame(messages=context.get_messages(), run_llm=True)])
+
+    @transport.event_handler("on_app_message")
+    async def on_app_message(transport, message, sender):
+        if message.get("type") == "text_input":
+            text = message.get("text", "").strip()
+            if text:
+                logger.info("Text input from %s: %s", sender, text)
+                context.add_message({"role": "user", "content": text})
+                await task.queue_frames([LLMMessagesUpdateFrame(messages=context.get_messages(), run_llm=True)])
 
     @transport.event_handler("on_participant_left")
     async def on_participant_left(transport, participant, reason):

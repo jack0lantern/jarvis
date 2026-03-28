@@ -6,7 +6,6 @@ import re
 from pipecat.frames.frames import (
     Frame,
     StartInterruptionFrame,
-    StopInterruptionFrame,
     TextFrame,
     TranscriptionFrame,
     TTSSpeakFrame,

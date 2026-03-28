@@ -80,7 +80,7 @@ async function connectToJarvis() {
     localStorage.setItem("jarvis_session", sessionToken);
 
     // Create Daily call object
-    callObject = DailyIframe.createCallObject({
+    callObject = Daily.createCallObject({
         audioSource: true,
         videoSource: false,
     });
@@ -136,6 +136,8 @@ function onTrackStarted(event) {
     statusBar.textContent = "Jarvis is speaking";
 }
 
+let currentBotMessage = null; // accumulates streaming bot_text chunks
+
 function onAppMessage(event) {
     // Handle messages from the Pipecat server (transcripts, status updates)
     if (event.fromId === "local") return;
@@ -153,11 +155,19 @@ function onAppMessage(event) {
         setState(STATE.PROCESSING);
         statusBar.textContent = "Processing...";
     } else if (data.type === "bot_text") {
-        addMessage("assistant", data.text);
+        // Accumulate streaming text chunks into one message bubble
+        if (!currentBotMessage) {
+            currentBotMessage = addMessage("assistant", data.text);
+        } else {
+            currentBotMessage.firstChild.textContent += data.text;
+        }
     } else if (data.type === "bot_speaking_start") {
         setState(STATE.SPEAKING);
         statusBar.textContent = "Jarvis is speaking";
     } else if (data.type === "bot_speaking_end") {
+        // Finalize the current bot message
+        currentBotMessage = null;
+        saveTranscript();
         setState(STATE.IDLE);
         statusBar.textContent = "Ready";
     }
@@ -286,6 +296,8 @@ function addMessage(role, text) {
 
     // Persist to session storage
     saveTranscript();
+
+    return div;
 }
 
 function saveTranscript() {
