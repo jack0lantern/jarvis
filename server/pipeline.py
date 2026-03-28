@@ -3,8 +3,16 @@
 import logging
 
 from pipecat.audio.vad.silero import SileroVADAnalyzer, VADParams
-from pipecat.frames.frames import LLMMessagesUpdateFrame
+from pipecat.frames.frames import (
+    EndFrame,
+    Frame,
+    LLMFullResponseEndFrame,
+    LLMMessagesUpdateFrame,
+    TextFrame,
+)
 from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.utils.string import match_endofsentence
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
 from pipecat.processors.aggregators.openai_llm_context import OpenAILLMContext
@@ -18,6 +26,30 @@ from server.processors.bot_notifier import BotNotifier
 from server.processors.llm import SYSTEM_PROMPT, TOOL_SCHEMAS, create_llm_service
 
 logger = logging.getLogger("jarvis.pipeline")
+
+
+class FlushingSentenceAggregator(FrameProcessor):
+    """Like SentenceAggregator but also flushes on LLM response end."""
+
+    def __init__(self):
+        super().__init__()
+        self._aggregation = ""
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+
+        if isinstance(frame, TextFrame):
+            self._aggregation += frame.text
+            if match_endofsentence(self._aggregation):
+                await self.push_frame(TextFrame(self._aggregation))
+                self._aggregation = ""
+        elif isinstance(frame, (LLMFullResponseEndFrame, EndFrame)):
+            if self._aggregation:
+                await self.push_frame(TextFrame(self._aggregation))
+                self._aggregation = ""
+            await self.push_frame(frame, direction)
+        else:
+            await self.push_frame(frame, direction)
 
 
 async def create_and_run_pipeline(
@@ -53,7 +85,7 @@ async def create_and_run_pipeline(
     stt = OpenAISTTService(
         api_key=config.openai_api_key,
         settings=OpenAISTTService.Settings(
-            model="gpt-4o-transcribe",
+            model="gpt-4o-mini-transcribe",
             language="en",
         ),
     )
@@ -86,6 +118,7 @@ async def create_and_run_pipeline(
     context_aggregator = llm.create_context_aggregator(context)
 
     bot_notifier = BotNotifier()
+    sentence_aggregator = FlushingSentenceAggregator()
 
     pipeline = Pipeline([
         transport.input(),
@@ -93,6 +126,7 @@ async def create_and_run_pipeline(
         context_aggregator.user(),
         llm,
         bot_notifier,
+        sentence_aggregator,
         tts,
         transport.output(),
         context_aggregator.assistant(),

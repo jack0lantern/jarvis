@@ -99,7 +99,7 @@ def create_llm_service(
     llm = AnthropicLLMService(
         api_key=api_key,
         settings=AnthropicLLMService.Settings(
-            model="claude-sonnet-4-5-20250929",
+            model="claude-haiku-4-5-20251001",
             max_tokens=1024,
             temperature=0.7,
             enable_prompt_caching=True,
