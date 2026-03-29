@@ -64,8 +64,8 @@ class TestGeocode:
         }
         with patch.object(agent, "_http_get", new_callable=AsyncMock, return_value=mock_response):
             result = await agent._geocode("Springfield")
-            assert result is None  # ambiguous returns None
-            assert agent._disambiguation == ["Springfield, IL", "Springfield, MO", "Springfield, MA"]
+            assert isinstance(result, list)
+            assert result == ["Springfield, IL", "Springfield, MO", "Springfield, MA"]
 
     @pytest.mark.asyncio
     async def test_geocode_same_state_uses_first(self, agent):
@@ -331,8 +331,8 @@ class TestExecute:
     @pytest.mark.asyncio
     async def test_execute_disambiguation(self, agent):
         """Ambiguous location returns disambiguation message (not an error)."""
-        agent._disambiguation = ["Springfield, IL", "Springfield, MO"]
-        with patch.object(agent, "_geocode", new_callable=AsyncMock, return_value=None):
+        disambiguation_list = ["Springfield, IL", "Springfield, MO"]
+        with patch.object(agent, "_geocode", new_callable=AsyncMock, return_value=disambiguation_list):
             result = await agent.execute({"action": "current_conditions", "location": "Springfield"})
             assert result.success  # disambiguation is a data response, not error
             assert "Springfield, IL" in result.data

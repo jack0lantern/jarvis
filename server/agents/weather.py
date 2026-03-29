@@ -35,12 +35,14 @@ class WeatherAgent(BaseAgent):
                 return resp.json()
         return await self.cb.call(_fetch)
 
-    async def _geocode(self, location: str) -> tuple[float, float, str] | None:
-        """Geocode a location string to (lat, lon, matched_address) or None if ambiguous/not found.
+    async def _geocode(self, location: str) -> tuple[float, float, str] | list[str] | None:
+        """Geocode a location string.
 
-        When ambiguous (different states), stores disambiguation info on self._disambiguation.
+        Returns:
+            (lat, lon, matched_address) on success,
+            list of matched addresses if ambiguous (different states),
+            None if no matches found.
         """
-        self._disambiguation = None
         data = await self._http_get(
             CENSUS_GEOCODER_URL,
             params={
@@ -58,9 +60,7 @@ class WeatherAgent(BaseAgent):
         # Check if matches span multiple states
         states = {m.get("addressComponents", {}).get("state") for m in matches}
         if len(states) > 1:
-            # Ambiguous — store options for disambiguation message
-            self._disambiguation = [m["matchedAddress"] for m in matches]
-            return None
+            return [m["matchedAddress"] for m in matches]
 
         # Same state or single match — use first
         first = matches[0]
@@ -201,13 +201,14 @@ class WeatherAgent(BaseAgent):
             return AgentResult(error="Weather service is temporarily unavailable.")
 
         if geo is None:
-            if self._disambiguation:
-                options = ", ".join(self._disambiguation)
-                return AgentResult(
-                    data=f"I found multiple locations: {options}. Which one did you mean?"
-                )
             return AgentResult(
                 error=f"I couldn't find a US location called '{location}'. Could you be more specific?"
+            )
+
+        if isinstance(geo, list):
+            options = ", ".join(geo)
+            return AgentResult(
+                data=f"I found multiple locations: {options}. Which one did you mean?"
             )
 
         lat, lon, matched_address = geo
