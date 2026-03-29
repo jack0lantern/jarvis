@@ -175,3 +175,66 @@ class TestCurrentConditions:
             result = await agent._current_conditions(29.76, -95.37, "Houston, TX")
             assert not result.success
             assert "station" in result.error.lower()
+
+
+class TestForecast:
+    @pytest.mark.asyncio
+    async def test_forecast_formats_periods(self, agent):
+        """Forecast returns next 3-4 periods formatted for voice."""
+        mock_forecast = {
+            "properties": {
+                "periods": [
+                    {
+                        "name": "Today",
+                        "temperature": 88,
+                        "temperatureUnit": "F",
+                        "shortForecast": "Sunny",
+                    },
+                    {
+                        "name": "Tonight",
+                        "temperature": 72,
+                        "temperatureUnit": "F",
+                        "shortForecast": "Partly Cloudy",
+                    },
+                    {
+                        "name": "Monday",
+                        "temperature": 84,
+                        "temperatureUnit": "F",
+                        "shortForecast": "Scattered Thunderstorms",
+                    },
+                    {
+                        "name": "Monday Night",
+                        "temperature": 70,
+                        "temperatureUnit": "F",
+                        "shortForecast": "Mostly Clear",
+                    },
+                    {
+                        "name": "Tuesday",
+                        "temperature": 90,
+                        "temperatureUnit": "F",
+                        "shortForecast": "Hot",
+                    },
+                ]
+            }
+        }
+        with patch.object(agent, "_get_nws_point", new_callable=AsyncMock, return_value=("HGX", 65, 97, "KIAH")):
+            with patch.object(agent, "_http_get", new_callable=AsyncMock, return_value=mock_forecast):
+                result = await agent._forecast(29.76, -95.37, "Houston, TX")
+                assert result.success
+                assert "Houston, TX" in result.data
+                assert "Today" in result.data
+                assert "88" in result.data
+                assert "Tonight" in result.data
+                assert "Monday" in result.data
+                assert "Monday Night" in result.data
+                # Should only include 4 periods
+                assert "Tuesday" not in result.data
+
+    @pytest.mark.asyncio
+    async def test_forecast_empty_periods(self, agent):
+        """Empty periods returns an error."""
+        mock_forecast = {"properties": {"periods": []}}
+        with patch.object(agent, "_get_nws_point", new_callable=AsyncMock, return_value=("HGX", 65, 97, "KIAH")):
+            with patch.object(agent, "_http_get", new_callable=AsyncMock, return_value=mock_forecast):
+                result = await agent._forecast(29.76, -95.37, "Houston, TX")
+                assert not result.success

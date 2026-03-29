@@ -136,6 +136,30 @@ class WeatherAgent(BaseAgent):
 
         return AgentResult(data=" ".join(parts))
 
+    async def _forecast(self, lat: float, lon: float, location_name: str) -> AgentResult:
+        """Fetch and format the weather forecast (next 4 periods)."""
+        wfo, grid_x, grid_y, _ = await self._get_nws_point(lat, lon)
+        data = await self._http_get(f"{NWS_BASE_URL}/gridpoints/{wfo}/{grid_x},{grid_y}/forecast")
+        periods = data.get("properties", {}).get("periods", [])
+
+        if not periods:
+            return AgentResult(error=f"No forecast data available for {location_name}.")
+
+        # Take first 4 periods (today, tonight, tomorrow, tomorrow night)
+        periods = periods[:4]
+
+        lines = [f"Forecast for {location_name}:"]
+        for p in periods:
+            name = p["name"]
+            temp = p["temperature"]
+            unit = p.get("temperatureUnit", "F")
+            desc = p["shortForecast"]
+            if unit == "C":
+                temp = self._c_to_f(temp)
+            lines.append(f"{name}: {desc}, {temp} degrees.")
+
+        return AgentResult(data=" ".join(lines))
+
     async def execute(self, params: dict) -> AgentResult:
         action = params.get("action", "")
         location = params.get("location", "")
