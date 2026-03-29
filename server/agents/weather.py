@@ -21,6 +21,8 @@ class WeatherAgent(BaseAgent):
     name = "query_weather"
     description = "Get current conditions, forecasts, or alerts for a US location"
 
+    SEVERITY_ORDER = {"Extreme": 0, "Severe": 1, "Moderate": 2, "Minor": 3, "Unknown": 4}
+
     def __init__(self):
         self.cb = CircuitBreaker("weather", failure_threshold=3, recovery_timeout=60)
 
@@ -157,6 +159,31 @@ class WeatherAgent(BaseAgent):
             if unit == "C":
                 temp = self._c_to_f(temp)
             lines.append(f"{name}: {desc}, {temp} degrees.")
+
+        return AgentResult(data=" ".join(lines))
+
+    async def _alerts(self, lat: float, lon: float, location_name: str) -> AgentResult:
+        """Fetch and format active weather alerts."""
+        data = await self._http_get(
+            f"{NWS_BASE_URL}/alerts/active",
+            params={"point": f"{lat},{lon}"},
+        )
+        features = data.get("features", [])
+
+        if not features:
+            return AgentResult(data=f"No active weather alerts for {location_name}.")
+
+        # Sort by severity
+        features.sort(key=lambda f: self.SEVERITY_ORDER.get(f["properties"].get("severity", "Unknown"), 4))
+
+        count = len(features)
+        s = "s" if count != 1 else ""
+        lines = [f"{count} active alert{s} for {location_name}:"]
+        for f in features:
+            props = f["properties"]
+            event = props.get("event", "Unknown alert")
+            headline = props.get("headline", "")
+            lines.append(f"{event}. {headline}")
 
         return AgentResult(data=" ".join(lines))
 

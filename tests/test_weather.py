@@ -238,3 +238,48 @@ class TestForecast:
             with patch.object(agent, "_http_get", new_callable=AsyncMock, return_value=mock_forecast):
                 result = await agent._forecast(29.76, -95.37, "Houston, TX")
                 assert not result.success
+
+
+class TestAlerts:
+    @pytest.mark.asyncio
+    async def test_alerts_with_active_alerts(self, agent):
+        """Active alerts formatted with severity order."""
+        mock_alerts = {
+            "features": [
+                {
+                    "properties": {
+                        "event": "Heat Advisory",
+                        "headline": "Heat Advisory until 7:00 PM Thursday",
+                        "severity": "Moderate",
+                        "expires": "2026-03-29T19:00:00-05:00",
+                    }
+                },
+                {
+                    "properties": {
+                        "event": "Tornado Warning",
+                        "headline": "Tornado Warning until 4:00 PM",
+                        "severity": "Extreme",
+                        "expires": "2026-03-29T16:00:00-05:00",
+                    }
+                },
+            ]
+        }
+        with patch.object(agent, "_http_get", new_callable=AsyncMock, return_value=mock_alerts):
+            result = await agent._alerts(29.76, -95.37, "Houston, TX")
+            assert result.success
+            assert "2 active" in result.data
+            assert "Houston, TX" in result.data
+            # Extreme should come before Moderate
+            tornado_pos = result.data.index("Tornado")
+            heat_pos = result.data.index("Heat")
+            assert tornado_pos < heat_pos
+
+    @pytest.mark.asyncio
+    async def test_alerts_none_active(self, agent):
+        """No alerts returns friendly message."""
+        mock_alerts = {"features": []}
+        with patch.object(agent, "_http_get", new_callable=AsyncMock, return_value=mock_alerts):
+            result = await agent._alerts(29.76, -95.37, "Houston, TX")
+            assert result.success
+            assert "No active" in result.data
+            assert "Houston, TX" in result.data
