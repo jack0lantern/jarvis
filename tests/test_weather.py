@@ -63,6 +63,7 @@ class TestGeocode:
         with patch.object(agent, "_http_get", new_callable=AsyncMock, return_value=mock_response):
             result = await agent._geocode("Springfield")
             assert result is None  # ambiguous returns None
+            assert agent._disambiguation == ["Springfield, IL", "Springfield, MO", "Springfield, MA"]
 
     @pytest.mark.asyncio
     async def test_geocode_same_state_uses_first(self, agent):
