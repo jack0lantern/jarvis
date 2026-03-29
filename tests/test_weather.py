@@ -339,6 +339,65 @@ class TestExecute:
             assert "Springfield, MO" in result.data
 
 
+class TestEndToEnd:
+    """Integration test using real WeatherAgent execute method with mocked HTTP."""
+
+    @pytest.mark.asyncio
+    async def test_full_current_conditions_flow(self, agent):
+        """Full flow: geocode -> point lookup -> observation -> formatted voice output."""
+        geocode_response = {
+            "result": {
+                "addressMatches": [
+                    {
+                        "matchedAddress": "Houston, TX",
+                        "coordinates": {"x": -95.37, "y": 29.76},
+                        "addressComponents": {"state": "TX"},
+                    }
+                ]
+            }
+        }
+        point_response = {
+            "properties": {
+                "gridId": "HGX",
+                "gridX": 65,
+                "gridY": 97,
+                "observationStations": "https://api.weather.gov/gridpoints/HGX/65,97/stations",
+            }
+        }
+        stations_response = {
+            "features": [{"properties": {"stationIdentifier": "KIAH"}}]
+        }
+        obs_response = {
+            "properties": {
+                "textDescription": "Sunny",
+                "temperature": {"value": 30.0, "unitCode": "wmoUnit:degC"},
+                "windSpeed": {"value": 16, "unitCode": "wmoUnit:km_h-1"},
+                "windDirection": {"value": 180, "unitCode": "wmoUnit:degree_(angle)"},
+                "relativeHumidity": {"value": 50.0, "unitCode": "wmoUnit:percent"},
+            }
+        }
+
+        call_count = 0
+        responses = [geocode_response, point_response, stations_response, obs_response]
+
+        async def mock_http_get(url, params=None, headers=None):
+            nonlocal call_count
+            resp = responses[call_count]
+            call_count += 1
+            return resp
+
+        with patch.object(agent, "_http_get", side_effect=mock_http_get):
+            result = await agent.execute({"action": "current_conditions", "location": "Houston"})
+
+        assert result.success
+        assert "86" in result.data  # 30C -> 86F
+        assert "sunny" in result.data.lower()
+        assert "Houston, TX" in result.data
+        assert "south" in result.data.lower()
+        assert "10 miles per hour" in result.data  # 16 km/h -> 10 mph
+        assert "50 percent" in result.data
+
+
 class TestWeatherQA:
     @pytest.fixture
     def qa(self):
