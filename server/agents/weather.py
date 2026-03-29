@@ -1,0 +1,107 @@
+"""Weather agent: current conditions, forecasts, and alerts via NWS API."""
+
+import logging
+
+import httpx
+
+from server.orchestrator.base import AgentResult, BaseAgent
+from server.orchestrator.circuit_breaker import CircuitBreaker
+
+logger = logging.getLogger("jarvis.agents.weather")
+
+CENSUS_GEOCODER_URL = "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress"
+NWS_BASE_URL = "https://api.weather.gov"
+NWS_HEADERS = {
+    "User-Agent": "(jarvis-voice-assistant)",
+    "Accept": "application/geo+json",
+}
+
+
+class WeatherAgent(BaseAgent):
+    name = "query_weather"
+    description = "Get current conditions, forecasts, or alerts for a US location"
+
+    def __init__(self):
+        self.cb = CircuitBreaker("weather", failure_threshold=3, recovery_timeout=60)
+
+    async def _http_get(self, url: str, params: dict | None = None, headers: dict | None = None) -> dict:
+        """HTTP GET with circuit breaker."""
+        async def _fetch():
+            async with httpx.AsyncClient(timeout=10) as client:
+                resp = await client.get(url, params=params, headers=headers or NWS_HEADERS)
+                resp.raise_for_status()
+                return resp.json()
+        return await self.cb.call(_fetch)
+
+    async def _geocode(self, location: str) -> tuple[float, float, str] | None:
+        """Geocode a location string to (lat, lon, matched_address) or None if ambiguous/not found.
+
+        When ambiguous (different states), stores disambiguation info on self._disambiguation.
+        """
+        self._disambiguation = None
+        data = await self._http_get(
+            CENSUS_GEOCODER_URL,
+            params={
+                "address": location,
+                "benchmark": "Public_AR_Current",
+                "format": "json",
+            },
+            headers={},
+        )
+
+        matches = data.get("result", {}).get("addressMatches", [])
+        if not matches:
+            return None
+
+        # Check if matches span multiple states
+        states = {m.get("addressComponents", {}).get("state") for m in matches}
+        if len(states) > 1:
+            # Ambiguous — store options for disambiguation message
+            self._disambiguation = [m["matchedAddress"] for m in matches]
+            return None
+
+        # Same state or single match — use first
+        first = matches[0]
+        lat = first["coordinates"]["y"]
+        lon = first["coordinates"]["x"]
+        return (lat, lon, first["matchedAddress"])
+
+    async def execute(self, params: dict) -> AgentResult:
+        action = params.get("action", "")
+        location = params.get("location", "")
+
+        if not location:
+            return AgentResult(error="Location is required. Ask the user where they want weather for.")
+
+        try:
+            geo = await self._geocode(location)
+        except Exception as e:
+            logger.error("Geocoding failed: %s", e)
+            return AgentResult(error="Weather service is temporarily unavailable.")
+
+        if geo is None:
+            if self._disambiguation:
+                options = ", ".join(self._disambiguation)
+                return AgentResult(
+                    data=f"I found multiple locations: {options}. Which one did you mean?"
+                )
+            return AgentResult(
+                error=f"I couldn't find a US location called '{location}'. Could you be more specific?"
+            )
+
+        lat, lon, matched_address = geo
+
+        try:
+            if action == "current_conditions":
+                return await self._current_conditions(lat, lon, matched_address)
+            elif action == "forecast":
+                return await self._forecast(lat, lon, matched_address)
+            elif action == "alerts":
+                return await self._alerts(lat, lon, matched_address)
+            else:
+                return AgentResult(
+                    error=f"Unknown action '{action}'. Available: current_conditions, forecast, alerts"
+                )
+        except Exception as e:
+            logger.error("Weather agent error: %s", e)
+            return AgentResult(error=f"Weather request failed: {e}")
