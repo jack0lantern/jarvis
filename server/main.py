@@ -62,6 +62,11 @@ def build_orchestrator(config: Config, db_pool=None) -> Orchestrator:
             config.api_base_url, config.api_auth_token, cache
         )
 
+    # Weather agent (always available — NWS API requires no auth)
+    from server.agents.weather import WeatherAgent
+    from server.agents.qa.weather_qa import WeatherQA
+    orch.register(WeatherAgent(), WeatherQA())
+
     return orch
 
 

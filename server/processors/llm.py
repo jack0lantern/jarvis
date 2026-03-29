@@ -84,6 +84,22 @@ TOOL_SCHEMAS = ToolsSchema(
             properties={},
             required=[],
         ),
+        FunctionSchema(
+            name="query_weather",
+            description="Get current conditions, forecasts, or severe weather alerts for a US location.",
+            properties={
+                "action": {
+                    "type": "string",
+                    "enum": ["current_conditions", "forecast", "alerts"],
+                    "description": "The type of weather query to perform",
+                },
+                "location": {
+                    "type": "string",
+                    "description": "US city, address, or place name (e.g. 'Houston TX', 'Chicago')",
+                },
+            },
+            required=["action", "location"],
+        ),
     ]
 )
 
@@ -147,10 +163,18 @@ def create_llm_service(
         ])
         await params.result_callback(results[0].content)
 
+    async def handle_query_weather(params):
+        from server.orchestrator.orchestrator import ToolCall
+        results = await orchestrator.execute_tool_calls([
+            ToolCall("query_weather", "query_weather", params.arguments)
+        ])
+        await params.result_callback(results[0].content)
+
     llm.register_function("search_memory", handle_search_memory)
     llm.register_function("save_memory", handle_save_memory)
     llm.register_function("query_github", handle_query_github)
     llm.register_function("query_api_data", handle_query_api_data)
     llm.register_function("get_current_time", handle_get_current_time)
+    llm.register_function("query_weather", handle_query_weather)
 
     return llm
