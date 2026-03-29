@@ -2,6 +2,7 @@ import pytest
 from unittest.mock import AsyncMock, patch
 
 from server.agents.weather import WeatherAgent
+from server.orchestrator.base import AgentResult
 
 
 @pytest.fixture
@@ -283,3 +284,55 @@ class TestAlerts:
             assert result.success
             assert "No active" in result.data
             assert "Houston, TX" in result.data
+
+
+class TestExecute:
+    @pytest.mark.asyncio
+    async def test_execute_missing_location(self, agent):
+        """Missing location returns error."""
+        result = await agent.execute({"action": "current_conditions"})
+        assert not result.success
+        assert "location" in result.error.lower()
+
+    @pytest.mark.asyncio
+    async def test_execute_unknown_action(self, agent):
+        """Unknown action returns error with available actions."""
+        with patch.object(agent, "_geocode", new_callable=AsyncMock, return_value=(29.76, -95.37, "Houston, TX")):
+            result = await agent.execute({"action": "bogus", "location": "Houston"})
+            assert not result.success
+            assert "current_conditions" in result.error
+
+    @pytest.mark.asyncio
+    async def test_execute_dispatches_current_conditions(self, agent):
+        """Execute routes current_conditions to the right method."""
+        with patch.object(agent, "_geocode", new_callable=AsyncMock, return_value=(29.76, -95.37, "Houston, TX")):
+            with patch.object(agent, "_current_conditions", new_callable=AsyncMock, return_value=AgentResult(data="test")) as mock:
+                result = await agent.execute({"action": "current_conditions", "location": "Houston"})
+                mock.assert_called_once_with(29.76, -95.37, "Houston, TX")
+                assert result.data == "test"
+
+    @pytest.mark.asyncio
+    async def test_execute_dispatches_forecast(self, agent):
+        """Execute routes forecast to the right method."""
+        with patch.object(agent, "_geocode", new_callable=AsyncMock, return_value=(29.76, -95.37, "Houston, TX")):
+            with patch.object(agent, "_forecast", new_callable=AsyncMock, return_value=AgentResult(data="test")) as mock:
+                result = await agent.execute({"action": "forecast", "location": "Houston"})
+                mock.assert_called_once_with(29.76, -95.37, "Houston, TX")
+
+    @pytest.mark.asyncio
+    async def test_execute_dispatches_alerts(self, agent):
+        """Execute routes alerts to the right method."""
+        with patch.object(agent, "_geocode", new_callable=AsyncMock, return_value=(29.76, -95.37, "Houston, TX")):
+            with patch.object(agent, "_alerts", new_callable=AsyncMock, return_value=AgentResult(data="test")) as mock:
+                result = await agent.execute({"action": "alerts", "location": "Houston"})
+                mock.assert_called_once_with(29.76, -95.37, "Houston, TX")
+
+    @pytest.mark.asyncio
+    async def test_execute_disambiguation(self, agent):
+        """Ambiguous location returns disambiguation message (not an error)."""
+        agent._disambiguation = ["Springfield, IL", "Springfield, MO"]
+        with patch.object(agent, "_geocode", new_callable=AsyncMock, return_value=None):
+            result = await agent.execute({"action": "current_conditions", "location": "Springfield"})
+            assert result.success  # disambiguation is a data response, not error
+            assert "Springfield, IL" in result.data
+            assert "Springfield, MO" in result.data
