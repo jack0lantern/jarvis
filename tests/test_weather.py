@@ -2,6 +2,7 @@ import pytest
 from unittest.mock import AsyncMock, patch
 
 from server.agents.weather import WeatherAgent
+from server.agents.qa.weather_qa import WeatherQA
 from server.orchestrator.base import AgentResult
 
 
@@ -336,3 +337,39 @@ class TestExecute:
             assert result.success  # disambiguation is a data response, not error
             assert "Springfield, IL" in result.data
             assert "Springfield, MO" in result.data
+
+
+class TestWeatherQA:
+    @pytest.fixture
+    def qa(self):
+        return WeatherQA()
+
+    @pytest.mark.asyncio
+    async def test_qa_passes_on_success(self, qa):
+        result = AgentResult(data="Currently 82 degrees in Houston.")
+        qa_result = await qa.validate({}, result)
+        assert qa_result.passed
+
+    @pytest.mark.asyncio
+    async def test_qa_fails_on_error(self, qa):
+        result = AgentResult(error="Something went wrong")
+        qa_result = await qa.validate({}, result)
+        assert not qa_result.passed
+
+    @pytest.mark.asyncio
+    async def test_qa_fails_on_no_data(self, qa):
+        result = AgentResult(data=None)
+        qa_result = await qa.validate({}, result)
+        assert not qa_result.passed
+
+    @pytest.mark.asyncio
+    async def test_qa_fails_on_nws_error_in_data(self, qa):
+        result = AgentResult(data="503 Service Unavailable")
+        qa_result = await qa.validate({}, result)
+        assert not qa_result.passed
+
+    @pytest.mark.asyncio
+    async def test_qa_fails_on_rate_limit(self, qa):
+        result = AgentResult(data="API rate limit has been exceeded")
+        qa_result = await qa.validate({}, result)
+        assert not qa_result.passed
