@@ -85,6 +85,57 @@ class WeatherAgent(BaseAgent):
 
         return (wfo, grid_x, grid_y, station_id)
 
+    def _c_to_f(self, celsius: float | None) -> int | None:
+        """Convert Celsius to Fahrenheit, rounded."""
+        if celsius is None:
+            return None
+        return round(celsius * 9 / 5 + 32)
+
+    def _kmh_to_mph(self, kmh: float | None) -> int | None:
+        """Convert km/h to mph, rounded."""
+        if kmh is None:
+            return None
+        return round(kmh * 0.621371)
+
+    def _degrees_to_cardinal(self, degrees: float | None) -> str | None:
+        """Convert wind direction degrees to cardinal direction."""
+        if degrees is None:
+            return None
+        directions = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"]
+        idx = round(degrees / 45) % 8
+        return directions[idx]
+
+    async def _current_conditions(self, lat: float, lon: float, location_name: str) -> AgentResult:
+        """Fetch and format current weather conditions."""
+        wfo, grid_x, grid_y, station_id = await self._get_nws_point(lat, lon)
+        if not station_id:
+            return AgentResult(error=f"No observation station found near {location_name}.")
+
+        obs = await self._http_get(f"{NWS_BASE_URL}/stations/{station_id}/observations/latest")
+        props = obs["properties"]
+
+        temp_f = self._c_to_f(props.get("temperature", {}).get("value"))
+        description = props.get("textDescription", "Unknown conditions")
+        wind_speed = self._kmh_to_mph(props.get("windSpeed", {}).get("value"))
+        wind_dir = self._degrees_to_cardinal(props.get("windDirection", {}).get("value"))
+        humidity = props.get("relativeHumidity", {}).get("value")
+
+        parts = []
+        if temp_f is not None:
+            parts.append(f"Currently {temp_f} degrees and {description} in {location_name}.")
+        else:
+            parts.append(f"Currently {description} in {location_name}.")
+
+        if wind_speed is not None and wind_dir is not None:
+            parts.append(f"Winds from the {wind_dir} at {wind_speed} miles per hour.")
+        elif wind_speed is not None:
+            parts.append(f"Winds at {wind_speed} miles per hour.")
+
+        if humidity is not None:
+            parts.append(f"Humidity at {round(humidity)} percent.")
+
+        return AgentResult(data=" ".join(parts))
+
     async def execute(self, params: dict) -> AgentResult:
         action = params.get("action", "")
         location = params.get("location", "")

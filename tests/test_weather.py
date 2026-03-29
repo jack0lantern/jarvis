@@ -125,3 +125,53 @@ class TestNwsPointLookup:
         with patch.object(agent, "_http_get", new_callable=AsyncMock, side_effect=[mock_response, mock_stations]):
             result = await agent._get_nws_point(29.7604, -95.3698)
             assert result == ("HGX", 65, 97, None)
+
+
+class TestCurrentConditions:
+    @pytest.mark.asyncio
+    async def test_current_conditions_full(self, agent):
+        """Full observation data formatted for voice."""
+        mock_obs = {
+            "properties": {
+                "textDescription": "Partly Cloudy",
+                "temperature": {"value": 27.8, "unitCode": "wmoUnit:degC"},
+                "windSpeed": {"value": 19, "unitCode": "wmoUnit:km_h-1"},
+                "windDirection": {"value": 180, "unitCode": "wmoUnit:degree_(angle)"},
+                "relativeHumidity": {"value": 65.0, "unitCode": "wmoUnit:percent"},
+            }
+        }
+        with patch.object(agent, "_get_nws_point", new_callable=AsyncMock, return_value=("HGX", 65, 97, "KIAH")):
+            with patch.object(agent, "_http_get", new_callable=AsyncMock, return_value=mock_obs):
+                result = await agent._current_conditions(29.76, -95.37, "Houston, TX")
+                assert result.success
+                assert "82" in result.data  # 27.8C -> 82F
+                assert "Partly Cloudy" in result.data
+                assert "Houston, TX" in result.data
+
+    @pytest.mark.asyncio
+    async def test_current_conditions_null_fields(self, agent):
+        """Null observation fields are omitted gracefully."""
+        mock_obs = {
+            "properties": {
+                "textDescription": "Fair",
+                "temperature": {"value": 20.0, "unitCode": "wmoUnit:degC"},
+                "windSpeed": {"value": None, "unitCode": "wmoUnit:km_h-1"},
+                "windDirection": {"value": None, "unitCode": "wmoUnit:degree_(angle)"},
+                "relativeHumidity": {"value": None, "unitCode": "wmoUnit:percent"},
+            }
+        }
+        with patch.object(agent, "_get_nws_point", new_callable=AsyncMock, return_value=("HGX", 65, 97, "KIAH")):
+            with patch.object(agent, "_http_get", new_callable=AsyncMock, return_value=mock_obs):
+                result = await agent._current_conditions(29.76, -95.37, "Houston, TX")
+                assert result.success
+                assert "68" in result.data  # 20C -> 68F
+                assert "wind" not in result.data.lower()
+                assert "humidity" not in result.data.lower()
+
+    @pytest.mark.asyncio
+    async def test_current_conditions_no_station(self, agent):
+        """No station returns an error."""
+        with patch.object(agent, "_get_nws_point", new_callable=AsyncMock, return_value=("HGX", 65, 97, None)):
+            result = await agent._current_conditions(29.76, -95.37, "Houston, TX")
+            assert not result.success
+            assert "station" in result.error.lower()
