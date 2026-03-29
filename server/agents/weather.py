@@ -66,6 +66,25 @@ class WeatherAgent(BaseAgent):
         lon = first["coordinates"]["x"]
         return (lat, lon, first["matchedAddress"])
 
+    async def _get_nws_point(self, lat: float, lon: float) -> tuple[str, int, int, str | None]:
+        """Look up NWS grid point and nearest station for coordinates.
+
+        Returns (wfo, gridX, gridY, station_id).
+        """
+        point_data = await self._http_get(f"{NWS_BASE_URL}/points/{lat},{lon}")
+        props = point_data["properties"]
+        wfo = props["gridId"]
+        grid_x = props["gridX"]
+        grid_y = props["gridY"]
+
+        # Get nearest observation station
+        stations_url = props["observationStations"]
+        stations_data = await self._http_get(stations_url)
+        features = stations_data.get("features", [])
+        station_id = features[0]["properties"]["stationIdentifier"] if features else None
+
+        return (wfo, grid_x, grid_y, station_id)
+
     async def execute(self, params: dict) -> AgentResult:
         action = params.get("action", "")
         location = params.get("location", "")

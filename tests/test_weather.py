@@ -87,3 +87,41 @@ class TestGeocode:
         with patch.object(agent, "_http_get", new_callable=AsyncMock, return_value=mock_response):
             result = await agent._geocode("Houston")
             assert result == (29.76, -95.37, "123 Main St, Houston, TX")
+
+
+class TestNwsPointLookup:
+    @pytest.mark.asyncio
+    async def test_get_nws_point(self, agent):
+        """Point lookup returns grid info and station."""
+        mock_response = {
+            "properties": {
+                "gridId": "HGX",
+                "gridX": 65,
+                "gridY": 97,
+                "observationStations": "https://api.weather.gov/gridpoints/HGX/65,97/stations",
+            }
+        }
+        mock_stations = {
+            "features": [
+                {"properties": {"stationIdentifier": "KIAH"}}
+            ]
+        }
+        with patch.object(agent, "_http_get", new_callable=AsyncMock, side_effect=[mock_response, mock_stations]):
+            result = await agent._get_nws_point(29.7604, -95.3698)
+            assert result == ("HGX", 65, 97, "KIAH")
+
+    @pytest.mark.asyncio
+    async def test_get_nws_point_no_stations(self, agent):
+        """Point lookup with no stations returns None for station_id."""
+        mock_response = {
+            "properties": {
+                "gridId": "HGX",
+                "gridX": 65,
+                "gridY": 97,
+                "observationStations": "https://api.weather.gov/gridpoints/HGX/65,97/stations",
+            }
+        }
+        mock_stations = {"features": []}
+        with patch.object(agent, "_http_get", new_callable=AsyncMock, side_effect=[mock_response, mock_stations]):
+            result = await agent._get_nws_point(29.7604, -95.3698)
+            assert result == ("HGX", 65, 97, None)
