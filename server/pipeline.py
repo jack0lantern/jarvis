@@ -26,6 +26,7 @@ from server.orchestrator.orchestrator import Orchestrator
 from server.processors.bot_notifier import BotNotifier
 from server.processors.message_persister import MessagePersister
 from server.processors.user_transcript_notifier import UserTranscriptNotifier
+from server.processors.context_manager import ContextWindowManager
 from server.processors.interrupt import KeywordInterruptProcessor
 from server.processors.llm import SYSTEM_PROMPT, TOOL_SCHEMAS, create_llm_service
 
@@ -138,6 +139,12 @@ async def create_and_run_pipeline(
         user_persister = MessagePersister(db_pool, conversation_id, mode="user")
         assistant_persister = MessagePersister(db_pool, conversation_id, mode="assistant")
 
+    # Context window manager
+    context_window_manager = ContextWindowManager(
+        context=context,
+        anthropic_api_key=config.anthropic_api_key,
+    )
+
     pipeline_processors = [
         transport.input(),
         stt,
@@ -157,6 +164,7 @@ async def create_and_run_pipeline(
     ]
     if assistant_persister:
         pipeline_processors.append(assistant_persister)
+    pipeline_processors.append(context_window_manager)
 
     pipeline = Pipeline(pipeline_processors)
 
