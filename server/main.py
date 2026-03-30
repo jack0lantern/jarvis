@@ -82,6 +82,20 @@ async def handle_connect(request: aiohttp.web.Request) -> aiohttp.web.Response:
     orchestrator: Orchestrator = request.app["orchestrator"]
 
     session_token = request.query.get("session", str(uuid.uuid4()))
+    db_pool = request.app.get("db_pool")
+
+    # Create conversation record
+    conversation_id = None
+    if db_pool:
+        try:
+            async with db_pool.acquire() as conn:
+                conversation_id = await conn.fetchval(
+                    "INSERT INTO conversations (session_token) VALUES ($1) RETURNING id",
+                    session_token,
+                )
+            logger.info("Created conversation %s for session %s", conversation_id, session_token)
+        except Exception as e:
+            logger.warning("Failed to create conversation record: %s", e)
 
     try:
         import time
@@ -109,7 +123,15 @@ async def handle_connect(request: aiohttp.web.Request) -> aiohttp.web.Response:
 
         # Spawn pipeline in background
         asyncio.create_task(
-            _run_pipeline_safe(room.url, token, config, orchestrator, session_token)
+            _run_pipeline_safe(
+                room_url=room.url,
+                token=token,
+                config=config,
+                orchestrator=orchestrator,
+                session_token=session_token,
+                conversation_id=str(conversation_id) if conversation_id else None,
+                db_pool=db_pool,
+            )
         )
 
         log_event(logger, "session_created", session_token=session_token, room_url=room.url)
@@ -128,13 +150,32 @@ async def handle_connect(request: aiohttp.web.Request) -> aiohttp.web.Response:
         )
 
 
-async def _run_pipeline_safe(room_url, token, config, orchestrator, session_token):
-    """Run pipeline with error handling."""
+async def _run_pipeline_safe(
+    room_url, token, config, orchestrator, session_token,
+    conversation_id=None, db_pool=None,
+):
+    """Run pipeline with error handling and conversation lifecycle."""
     try:
         from server.pipeline import create_and_run_pipeline
-        await create_and_run_pipeline(room_url, token, config, orchestrator, session_token)
+        await create_and_run_pipeline(
+            room_url, token, config, orchestrator, session_token,
+            conversation_id=conversation_id,
+            db_pool=db_pool,
+        )
     except Exception as e:
         logger.error("Pipeline error for session %s: %s", session_token, e, exc_info=True)
+    finally:
+        # Close conversation record
+        if db_pool and conversation_id:
+            try:
+                async with db_pool.acquire() as conn:
+                    await conn.execute(
+                        "UPDATE conversations SET ended_at = NOW() WHERE id = $1",
+                        conversation_id,
+                    )
+                logger.info("Closed conversation %s", conversation_id)
+            except Exception as e:
+                logger.warning("Failed to close conversation: %s", e)
 
 
 async def handle_index(request: aiohttp.web.Request) -> aiohttp.web.Response:
