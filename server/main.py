@@ -177,6 +177,15 @@ async def _run_pipeline_safe(
             except Exception as e:
                 logger.warning("Failed to close conversation: %s", e)
 
+            # Generate summary (runs after user disconnected — no latency impact)
+            try:
+                from server.db.summarizer import generate_and_store_summary
+                await generate_and_store_summary(
+                    db_pool, conversation_id, session_token, config.anthropic_api_key,
+                )
+            except Exception as e:
+                logger.warning("Summary generation failed: %s", e)
+
 
 async def handle_index(request: aiohttp.web.Request) -> aiohttp.web.Response:
     """Serve the web client."""
