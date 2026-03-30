@@ -64,6 +64,7 @@ async def create_and_run_pipeline(
     session_token: str,
     conversation_id: str | None = None,
     db_pool=None,
+    prior_context: str | None = None,
 ):
     """Create and run the Pipecat voice pipeline for a session."""
 
@@ -118,7 +119,10 @@ async def create_and_run_pipeline(
             "input_schema": d.get("parameters", {"type": "object", "properties": {}}),
         })
 
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    system_content = SYSTEM_PROMPT
+    if prior_context:
+        system_content = prior_context + "\n\n" + SYSTEM_PROMPT
+    messages = [{"role": "system", "content": system_content}]
     context = OpenAILLMContext(messages, anthropic_tools)
     context_aggregator = llm.create_context_aggregator(context)
 

@@ -88,3 +88,69 @@ async def log_tool_call(
             )
     except Exception as e:
         logger.error("Failed to log tool call: %s", e)
+
+
+MAX_MESSAGE_CHARS = 300
+MAX_RECENT_MESSAGES = 10
+
+
+async def load_session_context(pool, session_token: str) -> str | None:
+    """Load prior conversation context for a returning user.
+
+    Returns a formatted string to prepend to the system prompt, or None
+    if no prior history exists.
+    """
+    try:
+        async with pool.acquire() as conn:
+            # Get most recent summary
+            summary_row = await conn.fetchrow(
+                """
+                SELECT summary, created_at, conversation_id
+                FROM conversation_summaries
+                WHERE session_token = $1
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                session_token,
+            )
+
+            if not summary_row:
+                return None
+
+            # Get recent messages from that conversation
+            messages = await conn.fetch(
+                """
+                SELECT role, content, created_at
+                FROM messages
+                WHERE conversation_id = $1
+                ORDER BY created_at DESC
+                LIMIT $2
+                """,
+                summary_row["conversation_id"],
+                MAX_RECENT_MESSAGES,
+            )
+            # Reverse to chronological order
+            messages = list(reversed(messages))
+
+    except Exception as e:
+        logger.error("Failed to load session context: %s", e)
+        return None
+
+    # Build context string
+    date_str = summary_row["created_at"].strftime("%B %d")
+    parts = [
+        "## Prior Context",
+        f"Summary of your last conversation with this user (from {date_str}):",
+        summary_row["summary"],
+    ]
+
+    if messages:
+        parts.append("\nRecent messages:")
+        for msg in messages:
+            content = msg["content"]
+            if len(content) > MAX_MESSAGE_CHARS:
+                content = content[:MAX_MESSAGE_CHARS] + "..."
+            role_label = "User" if msg["role"] == "user" else "Assistant"
+            parts.append(f"- {role_label}: {content}")
+
+    return "\n".join(parts)

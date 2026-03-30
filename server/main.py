@@ -97,6 +97,17 @@ async def handle_connect(request: aiohttp.web.Request) -> aiohttp.web.Response:
         except Exception as e:
             logger.warning("Failed to create conversation record: %s", e)
 
+    # Load prior context for returning users
+    prior_context = None
+    if db_pool:
+        try:
+            from server.db.pool import load_session_context
+            prior_context = await load_session_context(db_pool, session_token)
+            if prior_context:
+                logger.info("Loaded prior context for session %s", session_token)
+        except Exception as e:
+            logger.warning("Failed to load prior context: %s", e)
+
     try:
         import time
 
@@ -131,6 +142,7 @@ async def handle_connect(request: aiohttp.web.Request) -> aiohttp.web.Response:
                 session_token=session_token,
                 conversation_id=str(conversation_id) if conversation_id else None,
                 db_pool=db_pool,
+                prior_context=prior_context,
             )
         )
 
@@ -152,7 +164,7 @@ async def handle_connect(request: aiohttp.web.Request) -> aiohttp.web.Response:
 
 async def _run_pipeline_safe(
     room_url, token, config, orchestrator, session_token,
-    conversation_id=None, db_pool=None,
+    conversation_id=None, db_pool=None, prior_context=None,
 ):
     """Run pipeline with error handling and conversation lifecycle."""
     try:
@@ -161,6 +173,7 @@ async def _run_pipeline_safe(
             room_url, token, config, orchestrator, session_token,
             conversation_id=conversation_id,
             db_pool=db_pool,
+            prior_context=prior_context,
         )
     except Exception as e:
         logger.error("Pipeline error for session %s: %s", session_token, e, exc_info=True)
