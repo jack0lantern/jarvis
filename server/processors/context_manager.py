@@ -39,7 +39,7 @@ class ContextWindowManager(FrameProcessor):
     def __init__(self, context, anthropic_api_key: str, max_tokens: int = 160000, **kwargs):
         super().__init__(**kwargs)
         self._context = context
-        self._api_key = anthropic_api_key
+        self._client = anthropic.AsyncAnthropic(api_key=anthropic_api_key)
         self._max_tokens = max_tokens
         self._threshold = int(max_tokens * COMPACTION_RATIO)
 
@@ -78,9 +78,8 @@ class ContextWindowManager(FrameProcessor):
         )
 
         try:
-            client = anthropic.AsyncAnthropic(api_key=self._api_key)
             response = await asyncio.wait_for(
-                client.messages.create(
+                self._client.messages.create(
                     model="claude-haiku-4-5-20251001",
                     max_tokens=SUMMARY_MAX_TOKENS,
                     messages=[{

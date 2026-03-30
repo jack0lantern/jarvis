@@ -43,11 +43,12 @@ class TestContextWindowManager:
             {"role": "assistant", "content": "Hi there!"},
         ]
 
-        manager = ContextWindowManager(
-            context=context,
-            anthropic_api_key="fake-key",
-            max_tokens=1000,
-        )
+        with patch("server.processors.context_manager.anthropic.AsyncAnthropic"):
+            manager = ContextWindowManager(
+                context=context,
+                anthropic_api_key="fake-key",
+                max_tokens=1000,
+            )
         manager.push_frame = AsyncMock()
 
         await manager.process_frame(LLMFullResponseEndFrame(), FrameDirection.DOWNSTREAM)
@@ -72,15 +73,15 @@ class TestContextWindowManager:
             content=[MagicMock(text="Summary of older conversation.")]
         ))
 
-        manager = ContextWindowManager(
-            context=context,
-            anthropic_api_key="fake-key",
-            max_tokens=500,  # Low threshold to trigger compaction
-        )
+        with patch("server.processors.context_manager.anthropic.AsyncAnthropic", return_value=mock_client):
+            manager = ContextWindowManager(
+                context=context,
+                anthropic_api_key="fake-key",
+                max_tokens=500,  # Low threshold to trigger compaction
+            )
         manager.push_frame = AsyncMock()
 
-        with patch("server.processors.context_manager.anthropic.AsyncAnthropic", return_value=mock_client):
-            await manager.process_frame(LLMFullResponseEndFrame(), FrameDirection.DOWNSTREAM)
+        await manager.process_frame(LLMFullResponseEndFrame(), FrameDirection.DOWNSTREAM)
 
         context.set_messages.assert_called_once()
         new_messages = context.set_messages.call_args[0][0]
@@ -111,15 +112,15 @@ class TestContextWindowManager:
             content=[MagicMock(text="Summary")]
         ))
 
-        manager = ContextWindowManager(
-            context=context,
-            anthropic_api_key="fake-key",
-            max_tokens=500,
-        )
+        with patch("server.processors.context_manager.anthropic.AsyncAnthropic", return_value=mock_client):
+            manager = ContextWindowManager(
+                context=context,
+                anthropic_api_key="fake-key",
+                max_tokens=500,
+            )
         manager.push_frame = AsyncMock()
 
-        with patch("server.processors.context_manager.anthropic.AsyncAnthropic", return_value=mock_client):
-            await manager.process_frame(LLMFullResponseEndFrame(), FrameDirection.DOWNSTREAM)
+        await manager.process_frame(LLMFullResponseEndFrame(), FrameDirection.DOWNSTREAM)
 
         new_messages = context.set_messages.call_args[0][0]
         # Last two messages (current turn) must be preserved
@@ -139,16 +140,16 @@ class TestContextWindowManager:
         mock_client = AsyncMock()
         mock_client.messages.create = AsyncMock(side_effect=Exception("API error"))
 
-        manager = ContextWindowManager(
-            context=context,
-            anthropic_api_key="fake-key",
-            max_tokens=500,
-        )
+        with patch("server.processors.context_manager.anthropic.AsyncAnthropic", return_value=mock_client):
+            manager = ContextWindowManager(
+                context=context,
+                anthropic_api_key="fake-key",
+                max_tokens=500,
+            )
         manager.push_frame = AsyncMock()
 
-        with patch("server.processors.context_manager.anthropic.AsyncAnthropic", return_value=mock_client):
-            # Should not raise
-            await manager.process_frame(LLMFullResponseEndFrame(), FrameDirection.DOWNSTREAM)
+        # Should not raise
+        await manager.process_frame(LLMFullResponseEndFrame(), FrameDirection.DOWNSTREAM)
 
         # Context left unchanged
         context.set_messages.assert_not_called()
@@ -158,11 +159,12 @@ class TestContextWindowManager:
     @pytest.mark.asyncio
     async def test_ignores_non_response_end_frames(self):
         context = MagicMock()
-        manager = ContextWindowManager(
-            context=context,
-            anthropic_api_key="fake-key",
-            max_tokens=1000,
-        )
+        with patch("server.processors.context_manager.anthropic.AsyncAnthropic"):
+            manager = ContextWindowManager(
+                context=context,
+                anthropic_api_key="fake-key",
+                max_tokens=1000,
+            )
         manager.push_frame = AsyncMock()
 
         await manager.process_frame(TextFrame(text="hello"), FrameDirection.DOWNSTREAM)

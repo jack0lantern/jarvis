@@ -140,7 +140,7 @@ async def handle_connect(request: aiohttp.web.Request) -> aiohttp.web.Response:
                 config=config,
                 orchestrator=orchestrator,
                 session_token=session_token,
-                conversation_id=str(conversation_id) if conversation_id else None,
+                conversation_id=conversation_id,
                 db_pool=db_pool,
                 prior_context=prior_context,
             )

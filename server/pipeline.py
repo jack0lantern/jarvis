@@ -122,7 +122,7 @@ async def create_and_run_pipeline(
 
     system_content = SYSTEM_PROMPT
     if prior_context:
-        system_content = prior_context + "\n\n" + SYSTEM_PROMPT
+        system_content = SYSTEM_PROMPT + "\n\n" + prior_context
     messages = [{"role": "system", "content": system_content}]
     context = OpenAILLMContext(messages, anthropic_tools)
     context_aggregator = llm.create_context_aggregator(context)
