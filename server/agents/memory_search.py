@@ -1,4 +1,4 @@
-"""Memory search agent: full-text search over past conversations."""
+"""Memory search agent: full-text search over past conversations and summaries."""
 
 import logging
 
@@ -25,12 +25,21 @@ class MemorySearchAgent(BaseAgent):
             async with self.db_pool.acquire() as conn:
                 rows = await conn.fetch(
                     """
-                    SELECT m.role, m.content, m.created_at, c.started_at
-                    FROM messages m
-                    JOIN conversations c ON c.id = m.conversation_id
-                    WHERE c.session_token = $1
-                      AND to_tsvector('english', m.content) @@ plainto_tsquery('english', $2)
-                    ORDER BY m.created_at DESC
+                    SELECT role, content, created_at, source FROM (
+                        SELECT m.role, m.content, m.created_at, 'message' as source
+                        FROM messages m
+                        JOIN conversations c ON c.id = m.conversation_id
+                        WHERE c.session_token = $1
+                          AND to_tsvector('english', m.content) @@ plainto_tsquery('english', $2)
+
+                        UNION ALL
+
+                        SELECT 'assistant' as role, summary as content, created_at, 'summary' as source
+                        FROM conversation_summaries
+                        WHERE session_token = $1
+                          AND to_tsvector('english', summary) @@ plainto_tsquery('english', $2)
+                    ) combined
+                    ORDER BY created_at DESC
                     LIMIT 10
                     """,
                     session_token,
@@ -43,7 +52,10 @@ class MemorySearchAgent(BaseAgent):
                 results = []
                 for row in rows:
                     ts = row["created_at"].strftime("%Y-%m-%d %H:%M")
-                    results.append(f"[{ts}] {row['role']}: {row['content']}")
+                    if row["source"] == "summary":
+                        results.append(f"[{ts}] (session summary): {row['content']}")
+                    else:
+                        results.append(f"[{ts}] {row['role']}: {row['content']}")
 
                 return AgentResult(data="\n".join(results))
 
