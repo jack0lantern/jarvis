@@ -24,6 +24,7 @@ from pipecat.transports.daily.transport import DailyParams, DailyTransport
 from server.config import Config
 from server.orchestrator.orchestrator import Orchestrator
 from server.processors.bot_notifier import BotNotifier
+from server.processors.message_persister import MessagePersister
 from server.processors.user_transcript_notifier import UserTranscriptNotifier
 from server.processors.interrupt import KeywordInterruptProcessor
 from server.processors.llm import SYSTEM_PROMPT, TOOL_SCHEMAS, create_llm_service
@@ -62,6 +63,7 @@ async def create_and_run_pipeline(
     orchestrator: Orchestrator,
     session_token: str,
     conversation_id: str | None = None,
+    db_pool=None,
 ):
     """Create and run the Pipecat voice pipeline for a session."""
 
@@ -125,11 +127,22 @@ async def create_and_run_pipeline(
     bot_notifier = BotNotifier()
     sentence_aggregator = FlushingSentenceAggregator()
 
-    pipeline = Pipeline([
+    # Message persistence (if database available)
+    user_persister = None
+    assistant_persister = None
+    if db_pool and conversation_id:
+        user_persister = MessagePersister(db_pool, conversation_id, mode="user")
+        assistant_persister = MessagePersister(db_pool, conversation_id, mode="assistant")
+
+    pipeline_processors = [
         transport.input(),
         stt,
         keyword_interrupt,
         user_transcript_notifier,
+    ]
+    if user_persister:
+        pipeline_processors.append(user_persister)
+    pipeline_processors += [
         context_aggregator.user(),
         llm,
         bot_notifier,
@@ -137,7 +150,11 @@ async def create_and_run_pipeline(
         tts,
         transport.output(),
         context_aggregator.assistant(),
-    ])
+    ]
+    if assistant_persister:
+        pipeline_processors.append(assistant_persister)
+
+    pipeline = Pipeline(pipeline_processors)
 
     task = PipelineTask(
         pipeline,
