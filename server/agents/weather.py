@@ -9,11 +9,14 @@ from server.orchestrator.circuit_breaker import CircuitBreaker
 
 logger = logging.getLogger("jarvis.agents.weather")
 
-CENSUS_GEOCODER_URL = "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress"
+NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 NWS_BASE_URL = "https://api.weather.gov"
 NWS_HEADERS = {
     "User-Agent": "(jarvis-voice-assistant)",
     "Accept": "application/geo+json",
+}
+NOMINATIM_HEADERS = {
+    "User-Agent": "(jarvis-voice-assistant)",
 }
 
 
@@ -29,51 +32,77 @@ class WeatherAgent(BaseAgent):
     async def _http_get(self, url: str, params: dict | None = None, headers: dict | None = None) -> dict:
         """HTTP GET with circuit breaker."""
         async def _fetch():
-            async with httpx.AsyncClient(timeout=10) as client:
+            async with httpx.AsyncClient(timeout=10, follow_redirects=True) as client:
                 resp = await client.get(url, params=params, headers=headers or NWS_HEADERS)
                 resp.raise_for_status()
                 return resp.json()
         return await self.cb.call(_fetch)
 
+    def _short_name(self, display_name: str) -> str:
+        """Shorten Nominatim display_name for voice output.
+
+        'Austin, Travis County, Texas, United States' -> 'Austin, Texas'
+        """
+        parts = [p.strip() for p in display_name.split(",")]
+        if len(parts) >= 3:
+            # City/place, ..., State, United States
+            return f"{parts[0]}, {parts[-2]}"
+        return parts[0]
+
     async def _geocode(self, location: str) -> tuple[float, float, str] | list[str] | None:
-        """Geocode a location string.
+        """Geocode a location string via Nominatim (OpenStreetMap).
 
         Returns:
-            (lat, lon, matched_address) on success,
-            list of matched addresses if ambiguous (different states),
+            (lat, lon, short_name) on success,
+            list of short names if ambiguous (different states),
             None if no matches found.
         """
         data = await self._http_get(
-            CENSUS_GEOCODER_URL,
+            NOMINATIM_URL,
             params={
-                "address": location,
-                "benchmark": "Public_AR_Current",
+                "q": location,
                 "format": "json",
+                "countrycodes": "us",
+                "limit": "5",
             },
-            headers={},
+            headers=NOMINATIM_HEADERS,
         )
 
-        matches = data.get("result", {}).get("addressMatches", [])
-        if not matches:
+        if not data:
             return None
 
-        # Check if matches span multiple states
-        states = {m.get("addressComponents", {}).get("state") for m in matches}
-        if len(states) > 1:
-            return [m["matchedAddress"] for m in matches]
+        # Filter to city/town/village level results when available
+        place_results = [r for r in data if r.get("addresstype") in ("city", "town", "village")]
+        if not place_results:
+            place_results = data
 
-        # Same state or single match — use first
-        first = matches[0]
-        lat = first["coordinates"]["y"]
-        lon = first["coordinates"]["x"]
-        return (lat, lon, first["matchedAddress"])
+        # If the top result is clearly dominant by importance, use it directly
+        if len(place_results) >= 2:
+            top_importance = float(place_results[0].get("importance", 0))
+            second_importance = float(place_results[1].get("importance", 0))
+            if top_importance > second_importance * 1.3:
+                first = place_results[0]
+                return (float(first["lat"]), float(first["lon"]), self._short_name(first["display_name"]))
+
+        # Check if results span multiple states
+        states = set()
+        for r in place_results:
+            parts = [p.strip() for p in r["display_name"].split(",")]
+            if len(parts) >= 3:
+                states.add(parts[-2])
+
+        if len(states) > 1:
+            return [self._short_name(r["display_name"]) for r in place_results]
+
+        first = place_results[0]
+        return (float(first["lat"]), float(first["lon"]), self._short_name(first["display_name"]))
 
     async def _get_nws_point(self, lat: float, lon: float) -> tuple[str, int, int, str | None]:
         """Look up NWS grid point and nearest station for coordinates.
 
         Returns (wfo, gridX, gridY, station_id).
         """
-        point_data = await self._http_get(f"{NWS_BASE_URL}/points/{lat},{lon}")
+        point_data = await self._http_get(f"{NWS_BASE_URL}/points/{round(lat, 4)},{round(lon, 4)}")
         props = point_data["properties"]
         wfo = props["gridId"]
         grid_x = props["gridX"]

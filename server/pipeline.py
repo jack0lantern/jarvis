@@ -8,6 +8,7 @@ from pipecat.frames.frames import (
     Frame,
     LLMFullResponseEndFrame,
     LLMMessagesUpdateFrame,
+    InterruptionFrame,
     TextFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline
@@ -23,6 +24,8 @@ from pipecat.transports.daily.transport import DailyParams, DailyTransport
 from server.config import Config
 from server.orchestrator.orchestrator import Orchestrator
 from server.processors.bot_notifier import BotNotifier
+from server.processors.user_transcript_notifier import UserTranscriptNotifier
+from server.processors.interrupt import KeywordInterruptProcessor
 from server.processors.llm import SYSTEM_PROMPT, TOOL_SCHEMAS, create_llm_service
 
 logger = logging.getLogger("jarvis.pipeline")
@@ -117,12 +120,16 @@ async def create_and_run_pipeline(
     context = OpenAILLMContext(messages, anthropic_tools)
     context_aggregator = llm.create_context_aggregator(context)
 
+    keyword_interrupt = KeywordInterruptProcessor()
+    user_transcript_notifier = UserTranscriptNotifier()
     bot_notifier = BotNotifier()
     sentence_aggregator = FlushingSentenceAggregator()
 
     pipeline = Pipeline([
         transport.input(),
         stt,
+        keyword_interrupt,
+        user_transcript_notifier,
         context_aggregator.user(),
         llm,
         bot_notifier,
@@ -165,6 +172,12 @@ async def create_and_run_pipeline(
             text = message.get("text", "").strip()
             if text:
                 logger.info("Text input from %s: %s", sender, text)
+                # Check for stop keywords in text input too
+                from server.processors.interrupt import STOP_PATTERNS, PAUSE_PATTERNS
+                if STOP_PATTERNS.search(text) or PAUSE_PATTERNS.search(text):
+                    logger.info("Stop/pause via text input: %s", text)
+                    await task.queue_frames([InterruptionFrame()])
+                    return
                 context.add_message({"role": "user", "content": text})
                 await task.queue_frames([LLMMessagesUpdateFrame(messages=context.get_messages(), run_llm=True)])
 

@@ -37,6 +37,33 @@ test.describe("Jarvis E2E", () => {
     await expect(page.locator("#auth-overlay")).toBeHidden();
   });
 
+  test("remembered access token auto-connects after reload", async ({ page }) => {
+    await page.goto(BASE_URL);
+    await expect(page.locator("#auth-overlay")).toBeVisible();
+
+    await page.fill("#auth-token", APP_SECRET);
+    await page.click("#auth-btn");
+    await expect(page.locator("#connection-status")).toHaveText("Connected", {
+      timeout: 15000,
+    });
+
+    const stored = await page.evaluate(() =>
+      localStorage.getItem("jarvis_access_token")
+    );
+    expect(stored).toBe(APP_SECRET);
+
+    await page.reload();
+
+    // Saved token skips the auth form; Daily join needs a user gesture, so voice gate appears once.
+    await expect(page.locator("#auth-overlay")).toBeHidden({ timeout: 15000 });
+    await expect(page.locator("#voice-gate")).toBeVisible({ timeout: 15000 });
+    await page.click("#voice-gate-btn");
+    await expect(page.locator("#voice-gate")).toBeHidden({ timeout: 15000 });
+    await expect(page.locator("#connection-status")).toHaveText("Connected", {
+      timeout: 15000,
+    });
+  });
+
   test("send text and get bot response", async ({ page }) => {
     // Collect console logs for debugging
     const consoleLogs = [];

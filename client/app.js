@@ -12,9 +12,21 @@ const STATE = {
     DISCONNECTED: "disconnected",
 };
 
+const ACCESS_TOKEN_KEY = "jarvis_access_token";
+
 let callObject = null;
 let appToken = "";
 let sessionToken = localStorage.getItem("jarvis_session") || "";
+/** Set after /connect when Daily join is deferred (needs a user gesture). */
+let pendingDailyCreds = null;
+
+function persistAccessToken(token) {
+    try {
+        localStorage.setItem(ACCESS_TOKEN_KEY, token);
+    } catch (e) {
+        console.warn("Jarvis: could not persist access token", e);
+    }
+}
 let currentState = STATE.DISCONNECTED;
 let isAutoMode = false;
 let micEnabled = false;
@@ -24,6 +36,9 @@ const authOverlay = document.getElementById("auth-overlay");
 const authTokenInput = document.getElementById("auth-token");
 const authBtn = document.getElementById("auth-btn");
 const authError = document.getElementById("auth-error");
+const voiceGate = document.getElementById("voice-gate");
+const voiceGateBtn = document.getElementById("voice-gate-btn");
+const voiceGateError = document.getElementById("voice-gate-error");
 const connectionStatus = document.getElementById("connection-status");
 const messagesDiv = document.getElementById("messages");
 const liveSTT = document.getElementById("live-stt");
@@ -40,6 +55,26 @@ const transcript = document.getElementById("transcript");
 authBtn.addEventListener("click", handleAuth);
 authTokenInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") handleAuth();
+});
+
+voiceGateBtn.addEventListener("click", async () => {
+    if (!pendingDailyCreds) return;
+
+    voiceGateBtn.disabled = true;
+    voiceGateError.hidden = true;
+    updateConnectionStatus("connecting");
+
+    try {
+        await joinDailyMeeting(pendingDailyCreds.room_url, pendingDailyCreds.token);
+        pendingDailyCreds = null;
+        voiceGate.hidden = true;
+    } catch (err) {
+        voiceGateError.textContent = err.message || "Voice connection failed";
+        voiceGateError.hidden = false;
+        updateConnectionStatus("disconnected");
+    } finally {
+        voiceGateBtn.disabled = false;
+    }
 });
 
 async function handleAuth() {
@@ -63,7 +98,7 @@ async function handleAuth() {
 
 // ---- Connection ----
 
-async function connectToJarvis() {
+async function fetchConnectSession() {
     updateConnectionStatus("connecting");
 
     const params = new URLSearchParams({ token: appToken });
@@ -72,27 +107,70 @@ async function connectToJarvis() {
     const resp = await fetch(`/connect?${params}`, { method: "POST" });
     if (!resp.ok) {
         const data = await resp.json().catch(() => ({}));
-        throw new Error(data.error || `HTTP ${resp.status}`);
+        const err = new Error(data.error || `HTTP ${resp.status}`);
+        err.status = resp.status;
+        throw err;
     }
 
     const { room_url, token, session_token } = await resp.json();
+    persistAccessToken(appToken);
     sessionToken = session_token;
     localStorage.setItem("jarvis_session", sessionToken);
 
-    // Create Daily call object
+    return { room_url, token };
+}
+
+async function joinDailyMeeting(room_url, token) {
+    if (typeof Daily === "undefined") {
+        throw new Error("Daily client failed to load. Check your network or ad blockers.");
+    }
+
+    if (callObject) {
+        try {
+            await callObject.destroy();
+        } catch (_) {
+            /* ignore */
+        }
+        callObject = null;
+    }
+
     callObject = Daily.createCallObject({
         audioSource: true,
         videoSource: false,
     });
 
-    // Wire up event handlers
     callObject.on("joined-meeting", onJoined);
     callObject.on("left-meeting", onLeft);
     callObject.on("error", onError);
     callObject.on("track-started", onTrackStarted);
     callObject.on("app-message", onAppMessage);
 
-    await callObject.join({ url: room_url, token: token });
+    await callObject.join({ url: room_url, token });
+}
+
+/**
+ * @param {{ deferJoin?: boolean }} [options] - If true, only calls /connect; Daily join waits for voice-gate tap (required after reload / no user gesture).
+ */
+async function connectToJarvis(options = {}) {
+    const deferJoin = options.deferJoin === true;
+    try {
+        const { room_url, token } = await fetchConnectSession();
+        if (deferJoin) {
+            pendingDailyCreds = { room_url, token };
+            voiceGate.hidden = false;
+            voiceGateError.hidden = true;
+            updateConnectionStatus("disconnected");
+            statusBar.textContent = "Tap Connect voice to enable microphone";
+            return;
+        }
+        pendingDailyCreds = null;
+        voiceGate.hidden = true;
+        await joinDailyMeeting(room_url, token);
+    } catch (err) {
+        pendingDailyCreds = null;
+        voiceGate.hidden = true;
+        throw err;
+    }
 }
 
 function onJoined() {
@@ -245,12 +323,27 @@ textInput.addEventListener("keydown", (e) => {
     }
 });
 
+// Hardcoded stop/pause keywords — must stay in sync with server/processors/interrupt.py
+const STOP_RE = /\b(quiet|stop|shut up|be quiet|hush|enough|that'?s enough|stop talking|stop stop|silence|shh+|cancel|never\s?mind|okay okay|alright alright|I got it|knock it off)\b/i;
+const PAUSE_RE = /\b(wait|hold on|one moment|pause|hang on|one sec(ond)?)\b/i;
+
 function sendTextMessage() {
     const text = textInput.value.trim();
     if (!text || !callObject) return;
 
-    addMessage("user", text);
     textInput.value = "";
+
+    // Stop/pause commands: send to server for pipeline interruption, reset UI immediately
+    if (STOP_RE.test(text) || PAUSE_RE.test(text)) {
+        addMessage("user", text);
+        callObject.sendAppMessage({ type: "text_input", text: text }, "*");
+        currentBotMessage = null;
+        setState(STATE.IDLE);
+        statusBar.textContent = "Ready";
+        return;
+    }
+
+    addMessage("user", text);
 
     // Send as app message to the pipecat server
     callObject.sendAppMessage({ type: "text_input", text: text }, "*");
@@ -337,15 +430,35 @@ function loadTranscript() {
 
 loadTranscript();
 
-// If we have a saved token (from URL hash or prior session), auto-connect
+// Auto-connect: URL hash (one-time share) or remembered access token
 const hashToken = window.location.hash.slice(1);
+const storedAccessToken = localStorage.getItem(ACCESS_TOKEN_KEY) || "";
+
+function showAuthAfterFailedConnect(err, tokenForRetry) {
+    voiceGate.hidden = true;
+    pendingDailyCreds = null;
+    if (err.status === 401 || err.status === 403) {
+        localStorage.removeItem(ACCESS_TOKEN_KEY);
+        authTokenInput.value = "";
+    } else {
+        authTokenInput.value = tokenForRetry;
+    }
+    authOverlay.hidden = false;
+    authError.textContent = err.message || "Connection failed";
+    authError.hidden = false;
+}
+
 if (hashToken) {
     appToken = hashToken;
     window.location.hash = "";
     authOverlay.hidden = true;
-    connectToJarvis().catch((err) => {
-        authOverlay.hidden = false;
-        authError.textContent = err.message;
-        authError.hidden = false;
+    connectToJarvis({ deferJoin: true }).catch((err) => {
+        showAuthAfterFailedConnect(err, hashToken);
+    });
+} else if (storedAccessToken) {
+    appToken = storedAccessToken;
+    authOverlay.hidden = true;
+    connectToJarvis({ deferJoin: true }).catch((err) => {
+        showAuthAfterFailedConnect(err, storedAccessToken);
     });
 }

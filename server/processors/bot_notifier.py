@@ -1,9 +1,10 @@
 """Sends bot status app-messages back to the Daily client.
 
 The web client relies on app-messages (bot_text, bot_speaking_start,
-bot_speaking_end) to update the transcript and UI state.  Pipecat does not
-send these automatically, so this processor intercepts the relevant frames
-and pushes DailyOutputTransportMessageFrame with the expected payloads.
+bot_speaking_end) to update the transcript and UI state. User speech is sent
+via ``UserTranscriptNotifier`` (upstream of the LLM). Pipecat does not send
+bot messages automatically, so this processor intercepts LLM text and speaking
+frames and pushes DailyOutputTransportMessageFrame with the expected payloads.
 """
 
 import logging
@@ -13,7 +14,6 @@ from pipecat.frames.frames import (
     BotStoppedSpeakingFrame,
     Frame,
     TextFrame,
-    TranscriptionFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.transports.daily.transport import DailyOutputTransportMessageFrame
@@ -37,15 +37,6 @@ class BotNotifier(FrameProcessor):
             await self.push_frame(
                 DailyOutputTransportMessageFrame(
                     message={"type": "bot_text", "text": frame.text}
-                ),
-                direction,
-            )
-
-        # User transcription → forward partial to client
-        elif isinstance(frame, TranscriptionFrame):
-            await self.push_frame(
-                DailyOutputTransportMessageFrame(
-                    message={"type": "transcription", "text": frame.text}
                 ),
                 direction,
             )

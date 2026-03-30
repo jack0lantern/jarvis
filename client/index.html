@@ -44,13 +44,31 @@
     <div id="auth-overlay" class="overlay">
         <div class="overlay-content">
             <h2>Connect to Jarvis</h2>
-            <input type="password" id="auth-token" placeholder="Enter access token">
-            <button id="auth-btn">Connect</button>
+            <input type="password" id="auth-token" placeholder="Enter access token" autocomplete="off" spellcheck="false">
+            <button id="auth-btn" type="button">Connect</button>
             <p id="auth-error" class="error" hidden></p>
         </div>
     </div>
 
+    <div id="voice-gate" class="overlay" hidden>
+        <div class="overlay-content">
+            <h2>Connect voice</h2>
+            <p class="voice-gate-hint">Your token is already saved. Tap below so the browser can use the microphone.</p>
+            <button id="voice-gate-btn" type="button">Connect voice</button>
+            <p id="voice-gate-error" class="error" hidden></p>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            try {
+                if (localStorage.getItem("jarvis_access_token")) {
+                    document.getElementById("auth-overlay").hidden = true;
+                }
+            } catch (_) {}
+        })();
+    </script>
     <script src="https://unpkg.com/@daily-co/daily-js@0.89.1/dist/daily-iframe.js"></script>
-    <script src="/static/app.js"></script>
+    <script src="/static/app.js?v=3"></script>
 </body>
 </html>

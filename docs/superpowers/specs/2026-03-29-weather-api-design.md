@@ -48,16 +48,17 @@ server/agents/
 
 ## Geocoding
 
-**US Census Geocoder endpoint:**
+**Nominatim (OpenStreetMap) endpoint:**
 
 ```
-GET https://geocoding.geo.census.gov/geocoder/locations/onelineaddress
-  ?address={location}&benchmark=Public_AR_Current&format=json
+GET https://nominatim.openstreetmap.org/search
+  ?q={location}&format=json&countrycodes=us&limit=5
 ```
 
-- Accepts flexible input: "Houston", "Houston TX", "123 Main St, Dallas, TX"
-- Returns `addressMatches` array with `coordinates.x` (lon) and `coordinates.y` (lat)
-- Use first match when all results are in the same city/state
+- Accepts flexible input: "Houston", "Austin TX", "123 Main St, Dallas, TX"
+- Returns array of results with `lat`, `lon`, `display_name`, and `addresstype`
+- Filters to city/town/village results when available, uses first match when all are in the same state
+- Requires identifying User-Agent header per Nominatim usage policy
 
 ### Disambiguation
 
@@ -153,4 +154,4 @@ NWS API and US Census Geocoder are both free, no-auth public APIs. No configurat
 | Service | URL | Auth | Rate Limit |
 |---------|-----|------|------------|
 | NWS API | `https://api.weather.gov` | User-Agent header only | Reasonable use; retry after ~5s if limited |
-| US Census Geocoder | `https://geocoding.geo.census.gov` | None | No documented limit |
+| Nominatim (OSM) | `https://nominatim.openstreetmap.org` | User-Agent header | Max 1 req/sec |

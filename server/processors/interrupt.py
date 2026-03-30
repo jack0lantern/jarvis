@@ -5,7 +5,7 @@ import re
 
 from pipecat.frames.frames import (
     Frame,
-    StartInterruptionFrame,
+    InterruptionFrame,
     TextFrame,
     TranscriptionFrame,
     TTSSpeakFrame,
@@ -15,16 +15,22 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 logger = logging.getLogger("jarvis.processors.interrupt")
 
 STOP_PATTERNS = re.compile(
-    r"\b(quiet|stop|shut up|be quiet|hush)\b", re.IGNORECASE
+    r"\b(quiet|stop|shut up|be quiet|hush|enough|that'?s enough|"
+    r"stop talking|stop stop|silence|shh+|cancel|never\s?mind|"
+    r"okay okay|alright alright|I got it|knock it off)\b",
+    re.IGNORECASE,
 )
 PAUSE_PATTERNS = re.compile(
-    r"\b(wait|hold on|one moment|pause)\b", re.IGNORECASE
+    r"\b(wait|hold on|one moment|pause|hang on|one sec(ond)?)\b",
+    re.IGNORECASE,
 )
 RESUME_PATTERNS = re.compile(
-    r"\b(go ahead|continue|carry on|resume)\b", re.IGNORECASE
+    r"\b(go ahead|continue|carry on|resume|keep going|go on)\b",
+    re.IGNORECASE,
 )
 REPEAT_PATTERNS = re.compile(
-    r"\b(say that again|repeat that|what did you say|come again)\b", re.IGNORECASE
+    r"\b(say that again|repeat that|what did you say|come again|say it again)\b",
+    re.IGNORECASE,
 )
 
 
@@ -44,6 +50,8 @@ class KeywordInterruptProcessor(FrameProcessor):
         self._paused = False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+
         if not isinstance(frame, TranscriptionFrame):
             # Track assistant responses for replay
             if isinstance(frame, TextFrame) and direction == FrameDirection.DOWNSTREAM:
@@ -55,7 +63,7 @@ class KeywordInterruptProcessor(FrameProcessor):
 
         if STOP_PATTERNS.search(text):
             logger.info("Stop command detected: %s", text)
-            await self.push_frame(StartInterruptionFrame(), FrameDirection.UPSTREAM)
+            await self.push_frame(InterruptionFrame(), FrameDirection.UPSTREAM)
             self._last_response = ""
             return
 
@@ -63,7 +71,7 @@ class KeywordInterruptProcessor(FrameProcessor):
             logger.info("Pause command detected: %s", text)
             self._paused = True
             # For now, treat pause as stop (full pause/resume requires TTS buffering)
-            await self.push_frame(StartInterruptionFrame(), FrameDirection.UPSTREAM)
+            await self.push_frame(InterruptionFrame(), FrameDirection.UPSTREAM)
             return
 
         if RESUME_PATTERNS.search(text):
@@ -76,7 +84,7 @@ class KeywordInterruptProcessor(FrameProcessor):
         if REPEAT_PATTERNS.search(text):
             logger.info("Repeat command detected: %s", text)
             if self._last_response:
-                await self.push_frame(StartInterruptionFrame(), FrameDirection.UPSTREAM)
+                await self.push_frame(InterruptionFrame(), FrameDirection.UPSTREAM)
                 await self.push_frame(TTSSpeakFrame(text=self._last_response))
             else:
                 await self.push_frame(TTSSpeakFrame(text="I don't have anything to repeat."))

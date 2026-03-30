@@ -14,81 +14,113 @@ def agent():
 class TestGeocode:
     @pytest.mark.asyncio
     async def test_geocode_single_match(self, agent):
-        """Single match returns lat/lon tuple."""
-        mock_response = {
-            "result": {
-                "addressMatches": [
-                    {
-                        "matchedAddress": "Houston, TX",
-                        "coordinates": {"x": -95.3698, "y": 29.7604},
-                        "addressComponents": {"state": "TX"},
-                    }
-                ]
+        """Single match returns lat/lon tuple with short name."""
+        mock_response = [
+            {
+                "lat": "29.7604",
+                "lon": "-95.3698",
+                "display_name": "Houston, Harris County, Texas, United States",
+                "addresstype": "city",
+                "importance": 0.7,
             }
-        }
+        ]
         with patch.object(agent, "_http_get", new_callable=AsyncMock, return_value=mock_response):
             result = await agent._geocode("Houston")
-            assert result == (29.7604, -95.3698, "Houston, TX")
+            assert result == (29.7604, -95.3698, "Houston, Texas")
 
     @pytest.mark.asyncio
     async def test_geocode_no_matches(self, agent):
-        """No matches returns None with error message."""
-        mock_response = {"result": {"addressMatches": []}}
-        with patch.object(agent, "_http_get", new_callable=AsyncMock, return_value=mock_response):
+        """No matches returns None."""
+        with patch.object(agent, "_http_get", new_callable=AsyncMock, return_value=[]):
             result = await agent._geocode("Faketown")
             assert result is None
 
     @pytest.mark.asyncio
-    async def test_geocode_ambiguous_different_states(self, agent):
-        """Multiple matches in different states returns disambiguation list."""
-        mock_response = {
-            "result": {
-                "addressMatches": [
-                    {
-                        "matchedAddress": "Springfield, IL",
-                        "coordinates": {"x": -89.6501, "y": 39.7817},
-                        "addressComponents": {"state": "IL"},
-                    },
-                    {
-                        "matchedAddress": "Springfield, MO",
-                        "coordinates": {"x": -93.2923, "y": 37.2090},
-                        "addressComponents": {"state": "MO"},
-                    },
-                    {
-                        "matchedAddress": "Springfield, MA",
-                        "coordinates": {"x": -72.5898, "y": 42.1015},
-                        "addressComponents": {"state": "MA"},
-                    },
-                ]
-            }
-        }
+    async def test_geocode_dominant_result_skips_disambiguation(self, agent):
+        """When top result is clearly dominant by importance, use it directly."""
+        mock_response = [
+            {
+                "lat": "30.2711",
+                "lon": "-97.7437",
+                "display_name": "Austin, Travis County, Texas, United States",
+                "addresstype": "city",
+                "importance": 0.706,
+            },
+            {
+                "lat": "43.6680",
+                "lon": "-92.9746",
+                "display_name": "Austin, Mower County, Minnesota, 55912, United States",
+                "addresstype": "town",
+                "importance": 0.502,
+            },
+            {
+                "lat": "39.4930",
+                "lon": "-117.0714",
+                "display_name": "Austin, Lander County, Nevada, United States",
+                "addresstype": "village",
+                "importance": 0.429,
+            },
+        ]
+        with patch.object(agent, "_http_get", new_callable=AsyncMock, return_value=mock_response):
+            result = await agent._geocode("Austin")
+            # Should pick Austin TX directly (0.706 > 0.502 * 1.3)
+            assert isinstance(result, tuple)
+            assert result == (30.2711, -97.7437, "Austin, Texas")
+
+    @pytest.mark.asyncio
+    async def test_geocode_ambiguous_similar_importance(self, agent):
+        """Multiple matches with similar importance returns disambiguation list."""
+        mock_response = [
+            {
+                "lat": "39.7817",
+                "lon": "-89.6501",
+                "display_name": "Springfield, Sangamon County, Illinois, United States",
+                "addresstype": "city",
+                "importance": 0.55,
+            },
+            {
+                "lat": "37.2090",
+                "lon": "-93.2923",
+                "display_name": "Springfield, Greene County, Missouri, United States",
+                "addresstype": "city",
+                "importance": 0.54,
+            },
+            {
+                "lat": "42.1015",
+                "lon": "-72.5898",
+                "display_name": "Springfield, Hampden County, Massachusetts, United States",
+                "addresstype": "city",
+                "importance": 0.53,
+            },
+        ]
         with patch.object(agent, "_http_get", new_callable=AsyncMock, return_value=mock_response):
             result = await agent._geocode("Springfield")
             assert isinstance(result, list)
-            assert result == ["Springfield, IL", "Springfield, MO", "Springfield, MA"]
+            assert len(result) == 3
+            assert result == ["Springfield, Illinois", "Springfield, Missouri", "Springfield, Massachusetts"]
 
     @pytest.mark.asyncio
     async def test_geocode_same_state_uses_first(self, agent):
         """Multiple matches in same state uses the first one."""
-        mock_response = {
-            "result": {
-                "addressMatches": [
-                    {
-                        "matchedAddress": "123 Main St, Houston, TX",
-                        "coordinates": {"x": -95.37, "y": 29.76},
-                        "addressComponents": {"state": "TX"},
-                    },
-                    {
-                        "matchedAddress": "456 Main St, Houston, TX",
-                        "coordinates": {"x": -95.38, "y": 29.77},
-                        "addressComponents": {"state": "TX"},
-                    },
-                ]
-            }
-        }
+        mock_response = [
+            {
+                "lat": "29.76",
+                "lon": "-95.37",
+                "display_name": "Houston, Harris County, Texas, United States",
+                "addresstype": "city",
+                "importance": 0.7,
+            },
+            {
+                "lat": "29.77",
+                "lon": "-95.38",
+                "display_name": "Houston Heights, Harris County, Texas, United States",
+                "addresstype": "suburb",
+                "importance": 0.3,
+            },
+        ]
         with patch.object(agent, "_http_get", new_callable=AsyncMock, return_value=mock_response):
             result = await agent._geocode("Houston")
-            assert result == (29.76, -95.37, "123 Main St, Houston, TX")
+            assert result == (29.76, -95.37, "Houston, Texas")
 
 
 class TestNwsPointLookup:
@@ -345,17 +377,15 @@ class TestEndToEnd:
     @pytest.mark.asyncio
     async def test_full_current_conditions_flow(self, agent):
         """Full flow: geocode -> point lookup -> observation -> formatted voice output."""
-        geocode_response = {
-            "result": {
-                "addressMatches": [
-                    {
-                        "matchedAddress": "Houston, TX",
-                        "coordinates": {"x": -95.37, "y": 29.76},
-                        "addressComponents": {"state": "TX"},
-                    }
-                ]
+        geocode_response = [
+            {
+                "lat": "29.76",
+                "lon": "-95.37",
+                "display_name": "Houston, Harris County, Texas, United States",
+                "addresstype": "city",
+                "importance": 0.7,
             }
-        }
+        ]
         point_response = {
             "properties": {
                 "gridId": "HGX",
@@ -392,7 +422,7 @@ class TestEndToEnd:
         assert result.success
         assert "86" in result.data  # 30C -> 86F
         assert "sunny" in result.data.lower()
-        assert "Houston, TX" in result.data
+        assert "Houston" in result.data
         assert "south" in result.data.lower()
         assert "10 miles per hour" in result.data  # 16 km/h -> 10 mph
         assert "50 percent" in result.data

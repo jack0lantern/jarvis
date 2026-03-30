@@ -294,6 +294,13 @@ header h1 {
 
 .overlay-content button:hover { opacity: 0.9; }
 
+.voice-gate-hint {
+    font-size: 13px;
+    color: var(--text-dim);
+    line-height: 1.45;
+    margin-bottom: 16px;
+}
+
 .error {
     color: var(--error);
     font-size: 13px;
