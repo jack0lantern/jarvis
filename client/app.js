@@ -186,8 +186,44 @@ function onJoined() {
 function onLeft() {
     updateConnectionStatus("disconnected");
     setState(STATE.DISCONNECTED);
-    talkBtn.disabled = true;
-    statusBar.textContent = "Disconnected";
+    talkBtn.disabled = false; // keep enabled so user can trigger reconnect
+    talkLabel.textContent = "Hold to Reconnect";
+    statusBar.textContent = "Disconnected — tap to reconnect";
+}
+
+/** True when a reconnect attempt is already in flight. */
+let reconnecting = false;
+
+/**
+ * Re-establish the Daily session using the stored access token and session id.
+ * Returns true on success, false on failure.
+ */
+async function reconnectSession() {
+    if (reconnecting) return false;
+    reconnecting = true;
+    try {
+        updateConnectionStatus("connecting");
+        statusBar.textContent = "Reconnecting...";
+        talkBtn.disabled = true;
+        await connectToJarvis();
+        return true;
+    } catch (err) {
+        console.error("Reconnect failed:", err);
+        addMessage("error", `Reconnect failed: ${err.message || "unknown"}`);
+        updateConnectionStatus("error");
+        statusBar.textContent = "Reconnect failed — try again";
+        talkBtn.disabled = false;
+        return false;
+    } finally {
+        reconnecting = false;
+    }
+}
+
+/** Check whether the Daily call is connected. */
+function isConnected() {
+    if (!callObject) return false;
+    const state = callObject.meetingState();
+    return state === "joined-meeting";
 }
 
 function onError(event) {
@@ -212,6 +248,7 @@ function onTrackStarted(event) {
 
     setState(STATE.SPEAKING);
     statusBar.textContent = "Jarvis is speaking";
+    if (!isAutoMode) talkLabel.textContent = "Hold to Talk";
 }
 
 let currentBotMessage = null; // accumulates streaming bot_text chunks
@@ -242,12 +279,14 @@ function onAppMessage(event) {
     } else if (data.type === "bot_speaking_start") {
         setState(STATE.SPEAKING);
         statusBar.textContent = "Jarvis is speaking";
+        if (!isAutoMode) talkLabel.textContent = "Hold to Talk";
     } else if (data.type === "bot_speaking_end") {
         // Finalize the current bot message
         currentBotMessage = null;
         saveTranscript();
         setState(STATE.IDLE);
         statusBar.textContent = "Ready";
+        if (!isAutoMode) talkLabel.textContent = "Hold to Talk";
     }
 }
 
@@ -259,9 +298,15 @@ talkBtn.addEventListener("mouseleave", stopTalking);
 talkBtn.addEventListener("touchstart", (e) => { e.preventDefault(); startTalking(); });
 talkBtn.addEventListener("touchend", (e) => { e.preventDefault(); stopTalking(); });
 
-function startTalking() {
-    if (!callObject || talkBtn.disabled) return;
+async function startTalking() {
+    if (talkBtn.disabled) return;
     if (isAutoMode) return; // In auto mode, mic is always on
+
+    // Reconnect if the session has gone stale
+    if (!isConnected()) {
+        const ok = await reconnectSession();
+        if (!ok) return;
+    }
 
     callObject.setLocalAudio(true);
     micEnabled = true;
@@ -327,11 +372,21 @@ textInput.addEventListener("keydown", (e) => {
 const STOP_RE = /\b(quiet|stop|shut up|be quiet|hush|enough|that'?s enough|stop talking|stop stop|silence|shh+|cancel|never\s?mind|okay okay|alright alright|I got it|knock it off)\b/i;
 const PAUSE_RE = /\b(wait|hold on|one moment|pause|hang on|one sec(ond)?)\b/i;
 
-function sendTextMessage() {
+async function sendTextMessage() {
     const text = textInput.value.trim();
-    if (!text || !callObject) return;
+    if (!text) return;
 
     textInput.value = "";
+
+    // Reconnect if the session has gone stale
+    if (!isConnected()) {
+        const ok = await reconnectSession();
+        if (!ok) {
+            // Put the text back so the user doesn't lose it
+            textInput.value = text;
+            return;
+        }
+    }
 
     // Stop/pause commands: send to server for pipeline interruption, reset UI immediately
     if (STOP_RE.test(text) || PAUSE_RE.test(text)) {

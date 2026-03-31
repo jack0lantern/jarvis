@@ -29,6 +29,7 @@ from server.processors.user_transcript_notifier import UserTranscriptNotifier
 from server.processors.context_manager import ContextWindowManager
 from server.processors.interrupt import KeywordInterruptProcessor
 from server.processors.llm import SYSTEM_PROMPT, TOOL_SCHEMAS, create_llm_service
+from server.processors.stt_vocab import SttVocabulary
 
 logger = logging.getLogger("jarvis.pipeline")
 
@@ -89,13 +90,21 @@ async def create_and_run_pipeline(
         ),
     )
 
+    stt_settings = OpenAISTTService.Settings(
+        model="gpt-4o-mini-transcribe",
+        language="en",
+    )
+    if config.stt_prompt:
+        stt_settings.prompt = config.stt_prompt
+
     stt = OpenAISTTService(
         api_key=config.openai_api_key,
-        settings=OpenAISTTService.Settings(
-            model="gpt-4o-mini-transcribe",
-            language="en",
-        ),
+        settings=stt_settings,
     )
+
+    # Dynamic STT vocabulary — learns repo names during the session
+    stt_vocab = SttVocabulary(stt, base_prompt=config.stt_prompt)
+    stt_vocab.install()
 
     llm = create_llm_service(
         api_key=config.anthropic_api_key,

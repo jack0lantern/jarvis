@@ -7,6 +7,7 @@ import httpx
 
 from server.orchestrator.base import AgentResult, BaseAgent
 from server.orchestrator.circuit_breaker import CircuitBreaker
+from server.processors.stt_vocab import SttVocabulary
 
 logger = logging.getLogger("jarvis.agents.github")
 
@@ -46,19 +47,23 @@ class GitHubAgent(BaseAgent):
 
         try:
             if action == "list_prs":
-                return await self._list_prs(owner, name, params)
+                result = await self._list_prs(owner, name, params)
             elif action == "get_pr":
-                return await self._get_pr(owner, name, params)
+                result = await self._get_pr(owner, name, params)
             elif action == "list_issues":
-                return await self._list_issues(owner, name, params)
+                result = await self._list_issues(owner, name, params)
             elif action == "search_issues":
-                return await self._search_issues(owner, name, params)
+                result = await self._search_issues(owner, name, params)
             elif action == "recent_merges":
-                return await self._recent_merges(owner, name, params)
+                result = await self._recent_merges(owner, name, params)
             else:
                 return AgentResult(
                     error=f"Unknown action '{action}'. Available: list_prs, get_pr, list_issues, search_issues, recent_merges"
                 )
+
+            if result.success:
+                SttVocabulary.notify(name)
+            return result
         except Exception as e:
             logger.error("GitHub agent error: %s", e)
             return AgentResult(error=f"GitHub request failed: {e}")

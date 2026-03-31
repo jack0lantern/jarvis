@@ -26,6 +26,7 @@ class Config:
         self.port = int(os.getenv("PORT", "8080"))
         self.log_level = os.getenv("LOG_LEVEL", "info").lower()
         self.tts_voice = os.getenv("TTS_VOICE", "alloy")
+        self.stt_prompt = os.getenv("STT_PROMPT", "")
 
     def _require(self, key: str) -> str:
         val = os.getenv(key)
