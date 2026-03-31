@@ -23,6 +23,7 @@ from pipecat.transports.daily.transport import DailyParams, DailyTransport
 
 from server.config import Config
 from server.orchestrator.orchestrator import Orchestrator
+from server.processors.acknowledgment import AcknowledgmentProcessor, TextInputFrame
 from server.processors.bot_notifier import BotNotifier
 from server.processors.message_persister import MessagePersister
 from server.processors.user_transcript_notifier import UserTranscriptNotifier
@@ -147,6 +148,7 @@ async def create_and_run_pipeline(
 
     keyword_interrupt = KeywordInterruptProcessor()
     user_transcript_notifier = UserTranscriptNotifier()
+    acknowledgment = AcknowledgmentProcessor()
     bot_notifier = BotNotifier()
     sentence_aggregator = FlushingSentenceAggregator()
 
@@ -174,6 +176,7 @@ async def create_and_run_pipeline(
     pipeline_processors += [
         context_aggregator.user(),
         llm,
+        acknowledgment,
         bot_notifier,
         sentence_aggregator,
         tts,
@@ -226,7 +229,10 @@ async def create_and_run_pipeline(
                     await task.queue_frames([InterruptionFrame()])
                     return
                 context.add_message({"role": "user", "content": text})
-                await task.queue_frames([LLMMessagesUpdateFrame(messages=context.get_messages(), run_llm=True)])
+                await task.queue_frames([
+                    TextInputFrame(),
+                    LLMMessagesUpdateFrame(messages=context.get_messages(), run_llm=True),
+                ])
 
     @transport.event_handler("on_participant_left")
     async def on_participant_left(transport, participant, reason):

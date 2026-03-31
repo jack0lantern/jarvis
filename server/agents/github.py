@@ -114,13 +114,44 @@ class GitHubAgent(BaseAgent):
 
     async def _list_issues(self, owner: str, name: str, params: dict) -> AgentResult:
         state = params.get("state", "open")
-        data = await self._api(f"/repos/{owner}/{name}/issues?state={state}&per_page=10")
-        # Filter out PRs (GitHub returns PRs in issues endpoint)
-        issues = [i for i in data if "pull_request" not in i]
-        if not issues:
-            return AgentResult(data=f"No {state} issues on {owner}/{name}.")
+        repo_q = f"repo:{owner}/{name}"
+        if state == "open":
+            q = f"is:issue is:open {repo_q}"
+        elif state == "closed":
+            q = f"is:issue is:closed {repo_q}"
+        elif state == "all":
+            q = f"is:issue {repo_q}"
+        else:
+            return AgentResult(error=f"Invalid state '{state}'. Use open, closed, or all.")
 
-        lines = [f"{len(issues)} {state} issue(s) on {owner}/{name}:"]
+        async def _fetch():
+            async with httpx.AsyncClient(timeout=10) as client:
+                resp = await client.get(
+                    "https://api.github.com/search/issues",
+                    params={
+                        "q": q,
+                        "per_page": 10,
+                        "sort": "created",
+                        "order": "desc",
+                    },
+                    headers=self.headers,
+                )
+                resp.raise_for_status()
+                return resp.json()
+
+        data = await self.cb.call(_fetch)
+        total = int(data.get("total_count", 0))
+        issues = data.get("items", [])
+        if not issues:
+            label = "issues" if state == "all" else f"{state} issues"
+            return AgentResult(data=f"No {label} on {owner}/{name}.")
+
+        showing = len(issues)
+        if state == "all":
+            summary = f"{total} issue(s) on {owner}/{name} (showing {showing} most recent):"
+        else:
+            summary = f"{total} {state} issue(s) on {owner}/{name} (showing {showing} most recent):"
+        lines = [summary]
         for issue in issues:
             labels = ", ".join(l["name"] for l in issue.get("labels", []))
             label_str = f" [{labels}]" if labels else ""

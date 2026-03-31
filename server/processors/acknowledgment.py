@@ -1,4 +1,10 @@
-"""Acknowledgment processor: audio cues when processing takes time."""
+"""Acknowledgment processor: audio cues when processing takes time.
+
+Place between the LLM and TTS in the pipeline.  Starts a timer when the user
+finishes speaking (TranscriptionFrame) or sends text (TextInputFrame).  If the
+LLM hasn't produced output within the deadline, a short filler phrase is spoken
+so the user knows we're still working.
+"""
 
 import asyncio
 import logging
@@ -7,6 +13,7 @@ import random
 from pipecat.frames.frames import (
     Frame,
     StartInterruptionFrame,
+    SystemFrame,
     TextFrame,
     TranscriptionFrame,
     TTSSpeakFrame,
@@ -15,11 +22,16 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 logger = logging.getLogger("jarvis.processors.acknowledgment")
 
-FILLER_PHRASES_2S = [
-    "Let me check on that.",
+
+class TextInputFrame(SystemFrame):
+    """Signal frame queued when the user sends text input via app message."""
+    pass
+
+
+FILLER_PHRASES_1S = [
+    "On it.",
     "One moment.",
-    "Looking into it.",
-    "Let me find that for you.",
+    "Let me check.",
 ]
 
 FILLER_PHRASES_5S = [
@@ -37,10 +49,9 @@ class AcknowledgmentProcessor(FrameProcessor):
     """Emits filler phrases when the LLM is taking too long to respond.
 
     Timeline:
-    - 500ms: (reserved for audio chime — skip for now, use short filler)
-    - 2s: "Let me check on that..."
-    - 5s: "Still working on it..."
-    - 10s: "This is taking longer than expected..."
+    - 1s:  Short filler ("On it.")
+    - 5s:  Medium filler ("Still working on it.")
+    - 10s: Long filler with offer to bail out
     """
 
     def __init__(self, **kwargs):
@@ -49,8 +60,8 @@ class AcknowledgmentProcessor(FrameProcessor):
         self._timer_task: asyncio.Task | None = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
-        if isinstance(frame, TranscriptionFrame):
-            # User finished speaking — start wait timer
+        if isinstance(frame, (TranscriptionFrame, TextInputFrame)):
+            # User finished speaking or sent text — start wait timer
             self._start_timer()
             await self.push_frame(frame, direction)
             return
@@ -81,12 +92,13 @@ class AcknowledgmentProcessor(FrameProcessor):
 
     async def _timer_loop(self):
         try:
-            await asyncio.sleep(2.0)
+            await asyncio.sleep(1.0)
             if self._waiting:
-                phrase = random.choice(FILLER_PHRASES_2S)
+                phrase = random.choice(FILLER_PHRASES_1S)
+                logger.debug("Ack after 1s: %s", phrase)
                 await self.push_frame(TTSSpeakFrame(text=phrase))
 
-            await asyncio.sleep(3.0)  # 5s total
+            await asyncio.sleep(4.0)  # 5s total
             if self._waiting:
                 phrase = random.choice(FILLER_PHRASES_5S)
                 await self.push_frame(TTSSpeakFrame(text=phrase))

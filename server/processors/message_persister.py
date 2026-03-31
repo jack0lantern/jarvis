@@ -6,6 +6,7 @@ Instantiate twice in the pipeline:
     flushes on LLMFullResponseEndFrame
 """
 
+import asyncio
 import logging
 
 from pipecat.frames.frames import (
@@ -33,13 +34,13 @@ class MessagePersister(FrameProcessor):
         await super().process_frame(frame, direction)
 
         if self._mode == "user" and isinstance(frame, TranscriptionFrame):
-            await self._persist("user", frame.text)
+            asyncio.create_task(self._persist("user", frame.text))
         elif self._mode == "assistant":
             if isinstance(frame, TextFrame):
                 self._assistant_buffer += frame.text
             elif isinstance(frame, LLMFullResponseEndFrame):
                 if self._assistant_buffer.strip():
-                    await self._persist("assistant", self._assistant_buffer)
+                    asyncio.create_task(self._persist("assistant", self._assistant_buffer))
                 self._assistant_buffer = ""
 
         await self.push_frame(frame, direction)
