@@ -30,6 +30,8 @@ function persistAccessToken(token) {
 let currentState = STATE.DISCONNECTED;
 let isAutoMode = false;
 let micEnabled = false;
+/** Track whether the server-side bot participant is in the Daily room. */
+let botParticipantId = null;
 
 // DOM references
 const authOverlay = document.getElementById("auth-overlay");
@@ -132,6 +134,7 @@ async function joinDailyMeeting(room_url, token) {
             /* ignore */
         }
         callObject = null;
+        botParticipantId = null;
     }
 
     callObject = Daily.createCallObject({
@@ -144,6 +147,8 @@ async function joinDailyMeeting(room_url, token) {
     callObject.on("error", onError);
     callObject.on("track-started", onTrackStarted);
     callObject.on("app-message", onAppMessage);
+    callObject.on("participant-joined", onParticipantJoined);
+    callObject.on("participant-left", onParticipantLeft);
 
     await callObject.join({ url: room_url, token });
 }
@@ -181,14 +186,78 @@ function onJoined() {
 
     // Start with mic off (push-to-talk mode)
     callObject.setLocalAudio(false);
+
+    // Check if bot is already in the room (it may have joined before us)
+    const participants = callObject.participants();
+    for (const [id, p] of Object.entries(participants)) {
+        if (!p.local) {
+            botParticipantId = p.session_id || id;
+            break;
+        }
+    }
+    // If bot hasn't joined yet, start a poller to wait for it
+    if (!botParticipantId) {
+        waitForBot();
+    }
+}
+
+/**
+ * Poll briefly for the bot to join after we connect.
+ * The participant-joined event should catch it, but this is a safety net.
+ */
+function waitForBot() {
+    let attempts = 0;
+    const interval = setInterval(() => {
+        attempts++;
+        if (botParticipantId || !callObject || attempts > 30) {
+            clearInterval(interval);
+            return;
+        }
+        const participants = callObject.participants();
+        for (const [id, p] of Object.entries(participants)) {
+            if (!p.local) {
+                botParticipantId = p.session_id || id;
+                console.log("Bot detected via polling:", botParticipantId);
+                clearInterval(interval);
+                return;
+            }
+        }
+    }, 500);
 }
 
 function onLeft() {
+    botParticipantId = null;
     updateConnectionStatus("disconnected");
     setState(STATE.DISCONNECTED);
     talkBtn.disabled = false; // keep enabled so user can trigger reconnect
     talkLabel.textContent = "Hold to Reconnect";
     statusBar.textContent = "Disconnected — tap to reconnect";
+}
+
+function onParticipantJoined(event) {
+    if (event.participant?.local) return;
+    botParticipantId = event.participant?.session_id || true;
+    console.log("Bot participant joined:", botParticipantId);
+}
+
+function onParticipantLeft(event) {
+    if (event.participant?.local) return;
+    console.log("Bot participant left:", event.participant?.session_id);
+    botParticipantId = null;
+
+    // Bot left while we're still in the room — connection is effectively dead
+    if (callObject && callObject.meetingState() === "joined-meeting") {
+        console.warn("Bot left the room — marking connection as stale");
+        if (micEnabled) {
+            callObject.setLocalAudio(false);
+            micEnabled = false;
+        }
+        updateConnectionStatus("disconnected");
+        setState(STATE.DISCONNECTED);
+        talkBtn.disabled = false;
+        talkLabel.textContent = "Hold to Reconnect";
+        statusBar.textContent = "Session expired — hold button to reconnect";
+    }
 }
 
 /** True when a reconnect attempt is already in flight. */
@@ -219,11 +288,12 @@ async function reconnectSession() {
     }
 }
 
-/** Check whether the Daily call is connected. */
+/** Check whether the Daily call is connected and the bot is present. */
 function isConnected() {
     if (!callObject) return false;
-    const state = callObject.meetingState();
-    return state === "joined-meeting";
+    if (callObject.meetingState() !== "joined-meeting") return false;
+    if (!botParticipantId) return false;
+    return true;
 }
 
 function onError(event) {
@@ -304,8 +374,10 @@ async function startTalking() {
 
     // Reconnect if the session has gone stale
     if (!isConnected()) {
-        const ok = await reconnectSession();
-        if (!ok) return;
+        // Reconnect is async — user will have released the button by the time
+        // it finishes. Just reconnect and let them press again.
+        reconnectSession();
+        return;
     }
 
     callObject.setLocalAudio(true);

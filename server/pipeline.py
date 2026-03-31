@@ -90,12 +90,21 @@ async def create_and_run_pipeline(
         ),
     )
 
+    # Base vocabulary for command keywords — helps the STT model recognise short
+    # English utterances like "stop" instead of hallucinating other languages.
+    command_vocab = (
+        "stop, quiet, shut up, hush, enough, cancel, never mind, silence, "
+        "wait, hold on, pause, hang on, one moment, "
+        "go ahead, continue, resume, keep going, "
+        "say that again, repeat that"
+    )
+    base_prompt = ", ".join(filter(None, [config.stt_prompt, command_vocab]))
+
     stt_settings = OpenAISTTService.Settings(
         model="gpt-4o-mini-transcribe",
         language="en",
     )
-    if config.stt_prompt:
-        stt_settings.prompt = config.stt_prompt
+    stt_settings.prompt = base_prompt
 
     stt = OpenAISTTService(
         api_key=config.openai_api_key,
@@ -103,7 +112,7 @@ async def create_and_run_pipeline(
     )
 
     # Dynamic STT vocabulary — learns repo names during the session
-    stt_vocab = SttVocabulary(stt, base_prompt=config.stt_prompt)
+    stt_vocab = SttVocabulary(stt, base_prompt=base_prompt)
     stt_vocab.install()
 
     llm = create_llm_service(
